@@ -32,6 +32,24 @@ img_svg_load(const char *filename)
 	return svg;
 }
 
+RsvgHandle *
+img_svg_load_data(const char *data, size_t len)
+{
+	if (!data || len == 0) {
+		return NULL;
+	}
+
+	GError *err = NULL;
+	RsvgHandle *svg = rsvg_handle_new_from_data(
+		(const guint8 *)data, (gsize)len, &err);
+	if (err) {
+		wlr_log(WLR_DEBUG, "error reading svg data: %s", err->message);
+		g_error_free(err);
+		return NULL;
+	}
+	return svg;
+}
+
 struct lab_data_buffer *
 img_svg_render(RsvgHandle *svg, int w, int h, double scale)
 {

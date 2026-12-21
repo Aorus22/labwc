@@ -16,6 +16,9 @@ view_impl_map(struct view *view)
 	if (!view->minimized) {
 		desktop_focus_view(view, /* raise */ true);
 	}
+	if (view_is_waydroid(view)) {
+		view_notify_waydroid_mode(view);
+	}
 
 	if (!view->been_mapped) {
 		window_rules_apply(view, LAB_WINDOW_RULE_EVENT_ON_FIRST_MAP);

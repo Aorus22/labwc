@@ -200,6 +200,24 @@ load_button(struct theme *theme, struct button *b, enum ssd_active_state active)
 		*img = lab_img_load(LAB_IMG_XBM, filename, rgba);
 	}
 
+	if (!*img && b->type == LAB_NODE_BUTTON_WAYDROID_BACK
+			&& !(b->state_set & LAB_BS_HOVERED)) {
+		float *c = theme->window[active].label_text_color;
+		int r = CLAMP((int)(c[0] * 255.0f + 0.5f), 0, 255);
+		int g = CLAMP((int)(c[1] * 255.0f + 0.5f), 0, 255);
+		int bl = CLAMP((int)(c[2] * 255.0f + 0.5f), 0, 255);
+		float alpha = CLAMP(c[3], 0.0f, 1.0f);
+		char svg[512];
+		snprintf(svg, sizeof(svg),
+			"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'>"
+			"<path d='M8.6 3.7 L4.2 8 L8.6 12.3 M4.8 8 L12.2 8' fill='none' "
+			"stroke='#%02x%02x%02x' stroke-opacity='%.3f' stroke-width='1.75' "
+			"stroke-linecap='round' stroke-linejoin='round'/>"
+			"</svg>",
+			r, g, bl, alpha);
+		*img = lab_img_load_from_svg_data(svg);
+	}
+
 	/*
 	 * Builtin bitmap
 	 *
@@ -229,8 +247,9 @@ load_button(struct theme *theme, struct button *b, enum ssd_active_state active)
 	struct lab_img **rounded_img =
 		&button_imgs[b->type][b->state_set | LAB_BS_ROUNDED];
 
-	if (rc.nr_title_buttons_left > 0
-			&& b->type == rc.title_buttons_left[0]) {
+	if ((rc.nr_title_buttons_left > 0
+				&& b->type == rc.title_buttons_left[0])
+			|| b->type == LAB_NODE_BUTTON_WAYDROID_BACK) {
 		*rounded_img = lab_img_copy(*img);
 		lab_img_add_modifier(*rounded_img, round_left_corner_button);
 	}
@@ -321,6 +340,11 @@ load_buttons(struct theme *theme)
 		.type = LAB_NODE_BUTTON_CLOSE,
 		.state_set = 0,
 	}, {
+		.name = "waydroid_back",
+		.fallback_button = (const char[]){ 0x0c, 0x06, 0x3f, 0x3f, 0x06, 0x0c },
+		.type = LAB_NODE_BUTTON_WAYDROID_BACK,
+		.state_set = 0,
+	}, {
 		.name = "menu_hover",
 		.type = LAB_NODE_BUTTON_WINDOW_MENU,
 		.state_set = LAB_BS_HOVERED,
@@ -366,6 +390,11 @@ load_buttons(struct theme *theme)
 	}, {
 		.name = "close_hover",
 		.type = LAB_NODE_BUTTON_CLOSE,
+		.state_set = LAB_BS_HOVERED,
+		/* no fallback (non-hover variant is used instead) */
+	}, {
+		.name = "waydroid_back_hover",
+		.type = LAB_NODE_BUTTON_WAYDROID_BACK,
 		.state_set = LAB_BS_HOVERED,
 		/* no fallback (non-hover variant is used instead) */
 	}, };

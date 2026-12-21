@@ -97,6 +97,27 @@ lab_img_load_from_bitmap(const char *bitmap, float *rgba)
 }
 
 struct lab_img *
+lab_img_load_from_svg_data(const char *svg_data)
+{
+#if HAVE_RSVG
+	if (string_null_or_empty(svg_data)) {
+		return NULL;
+	}
+	RsvgHandle *svg = img_svg_load_data(svg_data, strlen(svg_data));
+	if (!svg) {
+		return NULL;
+	}
+	struct lab_img_data *img_data = znew(*img_data);
+	img_data->type = LAB_IMG_SVG;
+	img_data->svg = svg;
+	return create_img(img_data);
+#else
+	(void)svg_data;
+	return NULL;
+#endif
+}
+
+struct lab_img *
 lab_img_copy(struct lab_img *img)
 {
 	struct lab_img *new_img = create_img(img->data);

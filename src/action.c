@@ -2,12 +2,16 @@
 #define _POSIX_C_SOURCE 200809L
 #include "action.h"
 #include <assert.h>
+#include <linux/input-event-codes.h>
 #include <signal.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 #include <unistd.h>
 #include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_keyboard_group.h>
 #include <wlr/types/wlr_scene.h>
+#include <wlr/types/wlr_seat.h>
 #include <wlr/util/log.h>
 #include "action-prompt-codes.h"
 #include "common/buf.h"
@@ -140,6 +144,7 @@ struct action_arg_list {
 	X(TOGGLE_SHOW_DESKTOP, "ToggleShowDesktop") \
 	X(WARP_CURSOR, "WarpCursor") \
 	X(HIDE_CURSOR, "HideCursor") \
+	X(WAYDROID_BACK, "WaydroidBack") \
 	X(DEBUG_TOGGLE_KEY_STATE_INDICATOR, "DebugToggleKeyStateIndicator")
 
 /*
@@ -1605,6 +1610,28 @@ run_action(struct view *view, struct action *action,
 	}
 	case ACTION_TYPE_HIDE_CURSOR:
 		cursor_set_visible(&server.seat, false);
+		break;
+	case ACTION_TYPE_WAYDROID_BACK:
+		if (view && view->surface) {
+			desktop_focus_view(view, /*raise*/ true);
+			struct wlr_keyboard *kb = server.seat.keyboard_group
+				? &server.seat.keyboard_group->keyboard
+				: wlr_seat_get_keyboard(server.seat.wlr_seat);
+			if (kb) {
+				struct timespec ts = {0};
+				clock_gettime(CLOCK_MONOTONIC, &ts);
+				uint32_t msec = (uint32_t)(
+					(uint64_t)ts.tv_sec * 1000
+					+ (uint64_t)ts.tv_nsec / 1000000);
+				wlr_seat_set_keyboard(server.seat.wlr_seat, kb);
+				wlr_seat_keyboard_notify_key(
+					server.seat.wlr_seat, msec, KEY_BACK,
+					WL_KEYBOARD_KEY_STATE_PRESSED);
+				wlr_seat_keyboard_notify_key(
+					server.seat.wlr_seat, msec + 1, KEY_BACK,
+					WL_KEYBOARD_KEY_STATE_RELEASED);
+			}
+		}
 		break;
 	case ACTION_TYPE_DEBUG_TOGGLE_KEY_STATE_INDICATOR:
 		key_state_indicator_toggle();

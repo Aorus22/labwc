@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "view.h"
 #include <assert.h>
+#include <stdio.h>
+#include <string.h>
 #include <strings.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_keyboard_group.h>
 #include <wlr/types/wlr_output_layout.h>
@@ -2474,6 +2479,47 @@ view_set_title(struct view *view, const char *title)
 	wl_signal_emit_mutable(&view->events.new_title, NULL);
 }
 
+bool
+view_is_waydroid_app(const struct view *view)
+{
+	return view && view->app_id && !strncmp(view->app_id, "waydroid.", 9);
+}
+
+bool
+view_is_waydroid(const struct view *view)
+{
+	return view_is_waydroid_app(view)
+		|| (view && view->app_id && !strcmp(view->app_id, "Waydroid"));
+}
+
+void
+view_notify_waydroid_mode(const struct view *view)
+{
+	if (!view_is_waydroid(view)) {
+		return;
+	}
+	const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
+	if (!runtime_dir || !*runtime_dir) {
+		return;
+	}
+
+	struct sockaddr_un addr = { .sun_family = AF_UNIX };
+	int n = snprintf(addr.sun_path, sizeof(addr.sun_path),
+		"%s/waydroid-tray.sock", runtime_dir);
+	if (n <= 0 || (size_t)n >= sizeof(addr.sun_path)) {
+		return;
+	}
+
+	int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+	if (fd < 0) {
+		return;
+	}
+	const char *msg = view_is_waydroid_app(view) ? "app" : "full";
+	(void)sendto(fd, msg, strlen(msg), MSG_DONTWAIT,
+		(struct sockaddr *)&addr, sizeof(addr));
+	close(fd);
+}
+
 void
 view_set_app_id(struct view *view, const char *app_id)
 {
@@ -2485,7 +2531,16 @@ view_set_app_id(struct view *view, const char *app_id)
 	if (!strcmp(view->app_id, app_id)) {
 		return;
 	}
+	bool was_waydroid_app = view_is_waydroid_app(view);
 	xstrdup_replace(view->app_id, app_id);
+	bool now_waydroid_app = view_is_waydroid_app(view);
+
+	if (was_waydroid_app != now_waydroid_app) {
+		view_reload_ssd(view);
+	}
+	if (view->mapped && view == server.active_view) {
+		view_notify_waydroid_mode(view);
+	}
 
 	wl_signal_emit_mutable(&view->events.new_app_id, NULL);
 }

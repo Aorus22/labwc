@@ -295,6 +295,11 @@ static struct mouse_combos {
 		.event = "Click",
 		.action = "ToggleOmnipresent",
 	}, {
+		.context = "WaydroidBack",
+		.button = "Left",
+		.event = "Click",
+		.action = "WaydroidBack",
+	}, {
 		.context = "Maximize",
 		.button = "Right",
 		.event = "Click",

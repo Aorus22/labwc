@@ -172,6 +172,9 @@ desktop_focus_view_internal(struct view *view, bool raise, bool allow_delay)
 	 */
 	struct view *dialog = view_get_modal_dialog(view);
 	set_or_offer_focus(dialog ? dialog : view);
+	if (view_is_waydroid(view)) {
+		view_notify_waydroid_mode(view);
+	}
 
 	show_desktop_reset();
 }

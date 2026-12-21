@@ -2,11 +2,13 @@
 #ifndef LABWC_IMG_SVG_H
 #define LABWC_IMG_SVG_H
 
+#include <stddef.h>
 #include <librsvg/rsvg.h>
 
 struct lab_data_buffer;
 
 RsvgHandle *img_svg_load(const char *filename);
+RsvgHandle *img_svg_load_data(const char *data, size_t len);
 
 struct lab_data_buffer *img_svg_render(RsvgHandle *svg, int w, int h,
 	double scale);
