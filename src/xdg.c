@@ -306,6 +306,19 @@ handle_commit(struct wl_listener *listener, void *data)
 		}
 	}
 
+	struct xdg_toplevel_view *xdg_toplevel_view =
+		xdg_toplevel_view_from_view(view);
+	if (xdg_toplevel_view->capture_tree) {
+		struct wlr_box capture_clip = {0};
+		if (!wlr_box_empty(&size)
+				&& size.width == xdg_surface->geometry.width
+				&& size.height == xdg_surface->geometry.height) {
+			capture_clip = xdg_surface->geometry;
+		}
+		wlr_scene_subsurface_tree_set_clip(
+			&xdg_toplevel_view->capture_tree->node, &capture_clip);
+	}
+
 	struct wlr_box *current = &view->current;
 	if (current->width != size.width || current->height != size.height) {
 		update_required = true;
@@ -447,6 +460,16 @@ set_pending_configure_serial(struct view *view, uint32_t serial)
 }
 
 static void
+handle_capture_tree_destroy(struct wl_listener *listener, void *data)
+{
+	struct xdg_toplevel_view *xdg_toplevel_view = wl_container_of(
+		listener, xdg_toplevel_view, capture_tree_destroy);
+	xdg_toplevel_view->capture_tree = NULL;
+	wl_list_remove(&xdg_toplevel_view->capture_tree_destroy.link);
+	wl_list_init(&xdg_toplevel_view->capture_tree_destroy.link);
+}
+
+static void
 handle_destroy(struct wl_listener *listener, void *data)
 {
 	struct view *view = wl_container_of(listener, view, destroy);
@@ -463,6 +486,7 @@ handle_destroy(struct wl_listener *listener, void *data)
 	xdg_toplevel_view->xdg_surface = NULL;
 
 	/* Remove xdg-shell view specific listeners */
+	wl_list_remove(&xdg_toplevel_view->capture_tree_destroy.link);
 	wl_list_remove(&xdg_toplevel_view->set_app_id.link);
 	wl_list_remove(&xdg_toplevel_view->request_show_window_menu.link);
 	wl_list_remove(&xdg_toplevel_view->set_parent.link);
@@ -1087,7 +1111,12 @@ handle_new_xdg_toplevel(struct wl_listener *listener, void *data)
 		handle_map, handle_unmap);
 
 	struct view *root_view = xdg_toplevel_view_get_root(view);
-	wlr_scene_xdg_surface_create(&root_view->capture.scene->tree, xdg_surface);
+	xdg_toplevel_view->capture_tree = wlr_scene_xdg_surface_create(
+		&root_view->capture.scene->tree, xdg_surface);
+	die_if_null(xdg_toplevel_view->capture_tree);
+	xdg_toplevel_view->capture_tree_destroy.notify = handle_capture_tree_destroy;
+	wl_signal_add(&xdg_toplevel_view->capture_tree->node.events.destroy,
+		&xdg_toplevel_view->capture_tree_destroy);
 
 	struct wlr_xdg_toplevel *toplevel = xdg_surface->toplevel;
 	CONNECT_SIGNAL(toplevel, view, destroy);

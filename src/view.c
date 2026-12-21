@@ -2649,6 +2649,7 @@ view_init(struct view *view)
 
 	view->capture.scene = wlr_scene_create();
 	view->capture.scene->restack_xwayland_surfaces = false;
+	view->capture.scene->transparent_background = true;
 	wl_list_init(&view->capture.on_capture_source_destroy.link);
 	wl_list_init(&view->animation_finished.link);
 	view->animation = NULL;

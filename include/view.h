@@ -335,6 +335,10 @@ struct xdg_toplevel_view {
 	/* Optional black background fill behind fullscreen view */
 	struct wlr_scene_rect *fullscreen_bg;
 
+	/* Clipped capture subtree in root_view->capture.scene */
+	struct wlr_scene_tree *capture_tree;
+	struct wl_listener capture_tree_destroy;
+
 	/* Events unique to xdg-toplevel views */
 	struct wl_listener set_app_id;
 	struct wl_listener request_show_window_menu;
