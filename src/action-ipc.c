@@ -196,6 +196,77 @@ run_action_line(char *line)
 		rain_update_timer();
 		return;
 	}
+
+	/* [snow-glass] live SetSnow IPC bridge from DMS SnowGlassService */
+	if (strcmp(name, "SetSnow") == 0) {
+		struct wlr_scene_snow_options opts = {
+			.enabled = rc.snow.enabled,
+			.animate = rc.snow.animate,
+			.intensity = rc.snow.intensity > 0.0f ? rc.snow.intensity : 0.75f,
+			.flake_size = rc.snow.flake_size > 0.0f ? rc.snow.flake_size : 6.0f,
+			.fall_speed = rc.snow.fall_speed > 0.0f ? rc.snow.fall_speed : 1.0f,
+			.frost_strength = rc.snow.frost_strength > 0.0f ? rc.snow.frost_strength : 0.65f,
+			.snow_cap = rc.snow.snow_cap,
+			.snow_cap_height = rc.snow.snow_cap_height > 0.0f ? rc.snow.snow_cap_height : 8.0f,
+			.outdoor_snow = rc.snow.outdoor_snow,
+			.wind_angle = rc.snow.wind_angle,
+		};
+		char *kv_s;
+		while ((kv_s = strtok_r(NULL, " \t\n", &saveptr))) {
+			char *eq = strchr(kv_s, '=');
+			if (!eq) continue;
+			*eq = '\0';
+			const char *val = eq + 1;
+			if (strcmp(kv_s, "enabled") == 0) {
+				opts.enabled = (strcmp(val, "yes") == 0 || strcmp(val, "1") == 0 || strcmp(val, "true") == 0);
+			} else if (strcmp(kv_s, "animate") == 0) {
+				opts.animate = (strcmp(val, "yes") == 0 || strcmp(val, "1") == 0 || strcmp(val, "true") == 0);
+			} else if (strcmp(kv_s, "intensity") == 0) {
+				opts.intensity = strtof(val, NULL);
+			} else if (strcmp(kv_s, "flakeSize") == 0) {
+				opts.flake_size = strtof(val, NULL);
+			} else if (strcmp(kv_s, "fallSpeed") == 0) {
+				opts.fall_speed = strtof(val, NULL);
+			} else if (strcmp(kv_s, "frostStrength") == 0) {
+				opts.frost_strength = strtof(val, NULL);
+			} else if (strcmp(kv_s, "snowCap") == 0) {
+				opts.snow_cap = (strcmp(val, "yes") == 0 || strcmp(val, "1") == 0 || strcmp(val, "true") == 0);
+			} else if (strcmp(kv_s, "snowCapHeight") == 0) {
+				opts.snow_cap_height = strtof(val, NULL);
+			} else if (strcmp(kv_s, "outdoorSnow") == 0) {
+				opts.outdoor_snow = (strcmp(val, "yes") == 0 || strcmp(val, "1") == 0 || strcmp(val, "true") == 0);
+			} else if (strcmp(kv_s, "windAngle") == 0) {
+				opts.wind_angle = strtof(val, NULL);
+			}
+		}
+		if (opts.intensity < 0.0f) opts.intensity = 0.0f;
+		if (opts.intensity > 1.0f) opts.intensity = 1.0f;
+		if (opts.flake_size < 2.0f) opts.flake_size = 2.0f;
+		if (opts.flake_size > 16.0f) opts.flake_size = 16.0f;
+		if (opts.fall_speed < 0.0f) opts.fall_speed = 0.0f;
+		if (opts.fall_speed > 3.0f) opts.fall_speed = 3.0f;
+		if (opts.frost_strength < 0.0f) opts.frost_strength = 0.0f;
+		if (opts.frost_strength > 1.0f) opts.frost_strength = 1.0f;
+		if (opts.snow_cap_height < 2.0f) opts.snow_cap_height = 2.0f;
+		if (opts.snow_cap_height > 20.0f) opts.snow_cap_height = 20.0f;
+		if (opts.wind_angle < -35.0f) opts.wind_angle = -35.0f;
+		if (opts.wind_angle > 35.0f) opts.wind_angle = 35.0f;
+
+		rc.snow.enabled = opts.enabled;
+		rc.snow.animate = opts.animate;
+		rc.snow.intensity = opts.intensity;
+		rc.snow.flake_size = opts.flake_size;
+		rc.snow.fall_speed = opts.fall_speed;
+		rc.snow.frost_strength = opts.frost_strength;
+		rc.snow.snow_cap = opts.snow_cap;
+		rc.snow.snow_cap_height = opts.snow_cap_height;
+		rc.snow.outdoor_snow = opts.outdoor_snow;
+		rc.snow.wind_angle = opts.wind_angle;
+
+		wlr_scene_set_snow_options(server.scene, &opts);
+		snow_update_timer();
+		return;
+	}
 	struct action *action = action_create(name);
 	if (!action) {
 		wlr_log(WLR_ERROR, "action-ipc: unknown action '%s'", name);

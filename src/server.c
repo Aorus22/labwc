@@ -632,6 +632,20 @@ server_init(void)
 		.wind_angle = rc.rain.wind_angle,
 	});
 	rain_update_timer();
+	/* [snow-glass] apply <snow> config on startup */
+	wlr_scene_set_snow_options(server.scene, &(struct wlr_scene_snow_options){
+		.enabled = rc.snow.enabled,
+		.animate = rc.snow.animate,
+		.intensity = rc.snow.intensity > 0.0f ? rc.snow.intensity : 0.75f,
+		.flake_size = rc.snow.flake_size > 0.0f ? rc.snow.flake_size : 6.0f,
+		.fall_speed = rc.snow.fall_speed > 0.0f ? rc.snow.fall_speed : 1.0f,
+		.frost_strength = rc.snow.frost_strength > 0.0f ? rc.snow.frost_strength : 0.65f,
+		.snow_cap = rc.snow.snow_cap,
+		.snow_cap_height = rc.snow.snow_cap_height > 0.0f ? rc.snow.snow_cap_height : 8.0f,
+		.outdoor_snow = rc.snow.outdoor_snow,
+		.wind_angle = rc.snow.wind_angle,
+	});
+	snow_update_timer();
 	/* [paper-mode] apply <paper> config on startup */
 	wlr_scene_set_paper_options(server.scene, &(struct wlr_scene_paper_options){
 		.enabled = rc.paper.enabled,
@@ -912,6 +926,50 @@ rain_update_timer(void)
 		wl_event_source_timer_update(rain_anim_timer, 16);
 	} else {
 		wl_event_source_timer_update(rain_anim_timer, 0);
+	}
+}
+
+/* [snow-glass] 60fps animation timer (zero wakeups when snow or animation is off) */
+static struct wl_event_source *snow_anim_timer = NULL;
+
+static int
+handle_snow_anim_timer(void *data)
+{
+	(void)data;
+	if ((!rc.snow.enabled && !rc.snow.outdoor_snow) || !rc.snow.animate || !server.scene) {
+		return 0;
+	}
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	float t = (float)(ts.tv_sec % 10000) + (float)ts.tv_nsec * 1e-9f;
+	wlr_scene_set_snow_time(server.scene, t);
+	struct output *out;
+	wl_list_for_each(out, &server.outputs, link) {
+		if (out->scene_output && out->wlr_output && out->wlr_output->enabled) {
+			wlr_damage_ring_add_whole(&out->scene_output->damage_ring);
+			wlr_output_schedule_frame(out->wlr_output);
+		}
+	}
+	if (snow_anim_timer) {
+		wl_event_source_timer_update(snow_anim_timer, 16);
+	}
+	return 0;
+}
+
+void
+snow_update_timer(void)
+{
+	if (!snow_anim_timer && server.wl_event_loop) {
+		snow_anim_timer = wl_event_loop_add_timer(server.wl_event_loop,
+			handle_snow_anim_timer, NULL);
+	}
+	if (!snow_anim_timer) {
+		return;
+	}
+	if ((rc.snow.enabled || rc.snow.outdoor_snow) && rc.snow.animate) {
+		wl_event_source_timer_update(snow_anim_timer, 16);
+	} else {
+		wl_event_source_timer_update(snow_anim_timer, 0);
 	}
 }
 

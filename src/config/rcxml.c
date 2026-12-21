@@ -1635,6 +1635,27 @@ entry(xmlNode *node, char *nodename, char *content)
 		set_bool(content, &rc.rain.outdoor_rain);
 	} else if (!strcasecmp(nodename, "windAngle.rain")) {
 		set_float(content, &rc.rain.wind_angle);
+	/* [snow-glass] */
+	} else if (!strcasecmp(nodename, "enabled.snow")) {
+		set_bool(content, &rc.snow.enabled);
+	} else if (!strcasecmp(nodename, "animate.snow")) {
+		set_bool(content, &rc.snow.animate);
+	} else if (!strcasecmp(nodename, "intensity.snow")) {
+		set_float(content, &rc.snow.intensity);
+	} else if (!strcasecmp(nodename, "flakeSize.snow")) {
+		set_float(content, &rc.snow.flake_size);
+	} else if (!strcasecmp(nodename, "fallSpeed.snow")) {
+		set_float(content, &rc.snow.fall_speed);
+	} else if (!strcasecmp(nodename, "frostStrength.snow")) {
+		set_float(content, &rc.snow.frost_strength);
+	} else if (!strcasecmp(nodename, "snowCap.snow")) {
+		set_bool(content, &rc.snow.snow_cap);
+	} else if (!strcasecmp(nodename, "snowCapHeight.snow")) {
+		set_float(content, &rc.snow.snow_cap_height);
+	} else if (!strcasecmp(nodename, "outdoorSnow.snow")) {
+		set_bool(content, &rc.snow.outdoor_snow);
+	} else if (!strcasecmp(nodename, "windAngle.snow")) {
+		set_float(content, &rc.snow.wind_angle);
 	} else if (!strcasecmp(nodename, "enabled.blur")) {
 		set_bool(content, &rc.blur.enabled);
 		rc.blur.enabled_set = true;

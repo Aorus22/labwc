@@ -162,6 +162,20 @@ struct rain_config {
 	float wind_angle;
 };
 
+/* [snow-glass] */
+struct snow_config {
+	bool enabled;
+	bool animate;
+	float intensity;
+	float flake_size;
+	float fall_speed;
+	float frost_strength;
+	bool snow_cap;
+	float snow_cap_height;
+	bool outdoor_snow;
+	float wind_angle;
+};
+
 struct rcxml {
 	/* from command line */
 	char *config_dir;
@@ -321,6 +335,8 @@ struct rcxml {
 	struct blur_config blur;
 	/* [rain-glass] */
 	struct rain_config rain;
+	/* [snow-glass] */
+	struct snow_config snow;
 	/* [paper-mode] */
 	struct paper_config paper;
 
