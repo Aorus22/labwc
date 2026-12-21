@@ -37,6 +37,7 @@
 #include "regions.h"
 #include "session-lock.h"
 #include "view.h"
+#include "workspaces.h"
 #include "xwayland.h"
 
 #if WLR_HAS_X11_BACKEND
@@ -1081,6 +1082,7 @@ do_output_layout_change(void)
 static void
 handle_output_layout_change(struct wl_listener *listener, void *data)
 {
+	workspaces_swipe_cancel();
 	/* Prevents unnecessary layout recalculations */
 	server.pending_output_layout_change++;
 	output_virtual_update_fallback();
@@ -1118,7 +1120,13 @@ output_manager_finish(void)
 struct output *
 output_from_wlr_output(struct wlr_output *wlr_output)
 {
-	return wlr_output ? wlr_output->data : NULL;
+	struct output *output;
+	wl_list_for_each(output, &server.outputs, link) {
+		if (output->wlr_output == wlr_output) {
+			return output;
+		}
+	}
+	return NULL;
 }
 
 struct output *

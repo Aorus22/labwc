@@ -3,6 +3,7 @@
 #include "workspaces.h"
 #include <assert.h>
 #include <cairo.h>
+#include <math.h>
 #include <pango/pangocairo.h>
 #include <errno.h>
 #include <stdlib.h>
@@ -21,11 +22,25 @@
 #include "input/keyboard.h"
 #include "labwc.h"
 #include "output.h"
+#include "session-lock.h"
 #include "show-desktop.h"
 #include "theme.h"
 #include "view.h"
+#include "workspace-transition.h"
 
 #define EXT_WORKSPACES_VERSION 1
+#define WORKSPACE_SWIPE_COMMIT_FRACTION 0.05
+#define WORKSPACE_SWIPE_MIN_FRACTION 0.02
+#define WORKSPACE_SWIPE_FLING_WIDTHS_PER_SECOND 0.15
+
+static bool swipe_active;
+static struct workspace *swipe_source;
+static struct workspace *swipe_target;
+static int swipe_direction;
+static double swipe_offset_x;
+static double swipe_velocity;
+static uint32_t swipe_last_time_msec;
+static bool swipe_has_time;
 
 /* Internal helpers */
 static size_t
@@ -388,6 +403,14 @@ _osd_show(void)
 void
 workspaces_init(void)
 {
+	swipe_active = false;
+	swipe_source = NULL;
+	swipe_target = NULL;
+	swipe_direction = 0;
+	swipe_offset_x = 0.0;
+	swipe_velocity = 0.0;
+	swipe_has_time = false;
+
 	server.workspaces.ext_manager = wlr_ext_workspace_manager_v1_create(
 		server.wl_display, EXT_WORKSPACES_VERSION);
 
@@ -424,6 +447,7 @@ workspaces_init(void)
 	server.workspaces.current = initial;
 	wlr_scene_node_set_enabled(&initial->tree->node, true);
 	wlr_ext_workspace_handle_v1_set_active(initial->ext_workspace, true);
+	workspace_transition_init();
 }
 
 /*
@@ -431,20 +455,57 @@ workspaces_init(void)
  * when this function is called from desktop_focus_view(), in order to
  * avoid unnecessary extra focus changes and possible recursion.
  */
-void
-workspaces_switch_to(struct workspace *target, bool update_focus)
+static int
+workspace_switch_direction(struct workspace *source, struct workspace *target)
+{
+	if (get_next(source, &server.workspaces.all, /* wrap */ true) == target) {
+		return -1;
+	}
+	if (get_prev(source, &server.workspaces.all, /* wrap */ true) == target) {
+		return 1;
+	}
+
+	size_t source_index = 0;
+	size_t target_index = 0;
+	size_t index = 0;
+	struct workspace *workspace;
+	wl_list_for_each(workspace, &server.workspaces.all, link) {
+		index++;
+		if (workspace == source) {
+			source_index = index;
+		}
+		if (workspace == target) {
+			target_index = index;
+		}
+	}
+	return target_index >= source_index ? -1 : 1;
+}
+
+static void
+workspaces_switch_to_internal(struct workspace *target, bool update_focus,
+		bool from_swipe, double release_velocity, int swipe_move_direction)
 {
 	assert(target);
+	if (!from_swipe && swipe_active) {
+		workspaces_swipe_cancel();
+	}
+	struct workspace *source = server.workspaces.current;
 	if (target == server.workspaces.current) {
 		return;
 	}
+	if (!update_focus) {
+		workspace_transition_finish(source);
+	}
 
-	/* Disable the old workspace */
-	wlr_scene_node_set_enabled(
-		&server.workspaces.current->tree->node, false);
+	/* Keep the outgoing scene visible while an explicit switch animates. */
+	if (update_focus) {
+		wlr_scene_node_set_enabled(&source->tree->node, true);
+	} else {
+		wlr_scene_node_set_enabled(&source->tree->node, false);
+	}
 
 	wlr_ext_workspace_handle_v1_set_active(
-		server.workspaces.current->ext_workspace, false);
+		source->ext_workspace, false);
 
 	/*
 	 * Move Omnipresent views to new workspace.
@@ -462,14 +523,24 @@ workspaces_switch_to(struct workspace *target, bool update_focus)
 	wlr_scene_node_set_enabled(&target->tree->node, true);
 
 	/* Save the last visited workspace */
-	server.workspaces.last = server.workspaces.current;
+	server.workspaces.last = source;
 
 	/* Make sure new views will spawn on the new workspace */
 	server.workspaces.current = target;
 
 	struct view *grabbed_view = server.grabbed_view;
-	if (grabbed_view && !server.seat.drag.active) {
+	if (grabbed_view) {
 		view_move_to_workspace(grabbed_view, target);
+	}
+
+	if (from_swipe) {
+		workspace_transition_settle(source, target, swipe_move_direction,
+			true, release_velocity);
+	} else if (update_focus) {
+		workspace_transition_switch(source, target,
+			workspace_switch_direction(source, target));
+	} else {
+		workspace_transition_finish(target);
 	}
 
 	/*
@@ -498,6 +569,148 @@ workspaces_switch_to(struct workspace *target, bool update_focus)
 	wlr_ext_workspace_handle_v1_set_active(target->ext_workspace, true);
 
 	show_desktop_reset();
+}
+
+void
+workspaces_switch_to(struct workspace *target, bool update_focus)
+{
+	workspaces_switch_to_internal(target, update_focus,
+		/* from_swipe */ false, 0.0, 0);
+}
+
+bool
+workspaces_swipe_begin(void)
+{
+	if (swipe_active || !server.workspaces.current
+			|| server.input_mode != LAB_INPUT_STATE_PASSTHROUGH
+			|| (server.session_lock_manager
+				&& server.session_lock_manager->locked)) {
+		return false;
+	}
+	workspace_transition_finish(server.workspaces.current);
+	swipe_active = true;
+	swipe_source = server.workspaces.current;
+	swipe_target = NULL;
+	swipe_direction = 0;
+	swipe_offset_x = 0.0;
+	swipe_velocity = 0.0;
+	swipe_last_time_msec = 0;
+	swipe_has_time = false;
+	return true;
+}
+
+void
+workspaces_swipe_update(double dx, uint32_t time_msec)
+{
+	if (!swipe_active || !swipe_source) {
+		return;
+	}
+	if (server.input_mode != LAB_INPUT_STATE_PASSTHROUGH
+			|| (server.session_lock_manager
+				&& server.session_lock_manager->locked)) {
+		workspaces_swipe_cancel();
+		return;
+	}
+	swipe_offset_x += dx * 18.0;
+	if (swipe_has_time) {
+		uint32_t elapsed_msec = time_msec - swipe_last_time_msec;
+		if (elapsed_msec > 0 && elapsed_msec < 1000) {
+			double instantaneous_velocity = dx * 18.0 * 1000.0 / elapsed_msec;
+			double alpha = fmin(1.0, elapsed_msec / 40.0);
+			swipe_velocity += alpha
+				* (instantaneous_velocity - swipe_velocity);
+			double velocity_limit = 3.0
+				* workspace_transition_layout_width();
+			swipe_velocity = fmax(-velocity_limit,
+				fmin(velocity_limit, swipe_velocity));
+		}
+	}
+	swipe_last_time_msec = time_msec;
+	swipe_has_time = true;
+
+	int direction = swipe_offset_x < 0.0 ? -1 : 1;
+	struct workspace *target = direction < 0
+		? get_next(swipe_source, &server.workspaces.all, /* wrap */ false)
+		: get_prev(swipe_source, &server.workspaces.all, /* wrap */ false);
+	if (!target || target == swipe_source) {
+		/*
+		 * End of list: no target workspace. Do not leave the preview from
+		 * the previous update hanging; return to the resting position so
+		 * the DMS strip (which also stops at the first/last card) stays
+		 * in sync with the desktop.
+		 */
+		if (swipe_target) {
+			swipe_target = NULL;
+			swipe_direction = 0;
+			workspace_transition_finish(swipe_source);
+		}
+		return;
+	}
+	swipe_direction = direction;
+	swipe_target = target;
+	workspace_transition_preview(swipe_source, swipe_target,
+		swipe_direction, swipe_offset_x);
+}
+
+void
+workspaces_swipe_end(bool cancelled, uint32_t time_msec)
+{
+	if (!swipe_active) {
+		return;
+	}
+	struct workspace *source = swipe_source;
+	struct workspace *target = swipe_target;
+	int direction = swipe_direction;
+	double offset = swipe_offset_x;
+	uint32_t release_delay_msec = time_msec - swipe_last_time_msec;
+	/* A stationary hold after the last motion must not retain fling momentum. */
+	double velocity = cancelled || !swipe_has_time
+		? 0.0 : swipe_velocity * exp(-release_delay_msec / 40.0);
+	double swipe_width = workspace_transition_swipe_width();
+	bool commit = !cancelled && target && direction
+		&& (fabs(offset) >= WORKSPACE_SWIPE_COMMIT_FRACTION * swipe_width
+			|| (fabs(offset) >= WORKSPACE_SWIPE_MIN_FRACTION * swipe_width
+				&& velocity * direction
+					>= WORKSPACE_SWIPE_FLING_WIDTHS_PER_SECOND * swipe_width));
+	/*
+	 * Calibration: offset as a percentage of focused workspace width. Used
+	 * to match the 18 px/unit gain with the DMS indicator strip.
+	 */
+	wlr_log(WLR_INFO, "workspace swipe end: offset=%.0fpx (%.0f%%), "
+		"velocity=%.0fpx/s, commit=%d",
+		offset,
+		100.0 * fabs(offset) / swipe_width,
+		velocity, commit);
+	swipe_active = false;
+	swipe_source = NULL;
+	swipe_target = NULL;
+	swipe_direction = 0;
+	swipe_has_time = false;
+
+	if (!target || !direction) {
+		workspace_transition_finish(server.workspaces.current);
+		return;
+	}
+	if (commit) {
+		workspaces_switch_to_internal(target, /* update_focus */ true,
+			/* from_swipe */ true, velocity, direction);
+	} else {
+		workspace_transition_settle(source, target, direction,
+			/* commit */ false, velocity);
+	}
+}
+
+void
+workspaces_swipe_cancel(void)
+{
+	swipe_active = false;
+	swipe_source = NULL;
+	swipe_target = NULL;
+	swipe_direction = 0;
+	swipe_offset_x = 0.0;
+	swipe_velocity = 0.0;
+	swipe_has_time = false;
+	workspace_transition_finish(server.workspaces.current);
 }
 
 void
@@ -557,6 +770,7 @@ destroy_workspace(struct workspace *workspace)
 void
 workspaces_reconfigure(void)
 {
+	workspaces_swipe_cancel();
 	/*
 	 * Compare actual workspace list with the new desired configuration to:
 	 *   - Update names
@@ -614,7 +828,8 @@ workspaces_reconfigure(void)
 
 		if (server.workspaces.current == workspace) {
 			workspaces_switch_to(first_workspace,
-				/* update_focus */ true);
+				/* update_focus */ false);
+			desktop_focus_topmost_view();
 		}
 		if (server.workspaces.last == workspace) {
 			server.workspaces.last = first_workspace;
@@ -628,6 +843,8 @@ workspaces_reconfigure(void)
 void
 workspaces_destroy(void)
 {
+	workspaces_swipe_cancel();
+	workspace_transition_fini();
 	struct workspace *workspace, *tmp;
 	wl_list_for_each_safe(workspace, tmp, &server.workspaces.all, link) {
 		destroy_workspace(workspace);

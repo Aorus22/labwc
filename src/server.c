@@ -51,7 +51,9 @@
 	#include <wlr/types/wlr_drm_lease_v1.h>
 #endif
 
+#include "action-ipc.h"
 #include "action.h"
+#include "blur.h"
 #include "common/macros.h"
 #include "common/mem.h"
 #include "common/nag.h"
@@ -116,6 +118,7 @@ reload_config_and_theme(void)
 
 	cycle_finish(/*switch_focus*/ false);
 	menu_reconfigure();
+	blur_reconfigure();
 	seat_reconfigure();
 	regions_reconfigure();
 	resize_indicator_reconfigure();
@@ -456,7 +459,7 @@ handle_toplevel_capture_source_destroy(struct wl_listener *listener, void *data)
 static void
 handle_toplevel_capture_request(struct wl_listener *listener, void *data)
 {
-	struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request *request = data;
+	struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_event *request = data;
 	struct view *view = request->toplevel_handle->data;
 	assert(view);
 	wlr_log(WLR_INFO, "Capturing toplevel %s", view->app_id);
@@ -496,6 +499,8 @@ server_init(void)
 	/* Catch signals */
 	server.sighup_source = wl_event_loop_add_signal(
 		server.wl_event_loop, SIGHUP, handle_sighup, NULL);
+
+	action_ipc_init();
 	server.sigint_source = wl_event_loop_add_signal(
 		server.wl_event_loop, SIGINT, handle_sigterm, server.wl_display);
 	server.sigterm_source = wl_event_loop_add_signal(
@@ -612,6 +617,7 @@ server_init(void)
 
 	server.scene = wlr_scene_create();
 	die_if_null(server.scene);
+	blur_init();
 
 	server.direct_scanout_enabled = server.scene->WLR_PRIVATE.direct_scanout;
 
@@ -761,7 +767,7 @@ server_init(void)
 			server.wl_display, 1);
 	if (server.toplevel_capture.manager) {
 		server.toplevel_capture.on.new_request.notify = handle_toplevel_capture_request;
-		wl_signal_add(&server.toplevel_capture.manager->events.new_request,
+		wl_signal_add(&server.toplevel_capture.manager->events.capture_request,
 			&server.toplevel_capture.on.new_request);
 	} else {
 		/* Allow safe removal on shutdown */
@@ -892,6 +898,7 @@ server_finish(void)
 	nag_finish();
 	seat_finish();
 	output_finish();
+	blur_finish();
 	xdg_shell_finish();
 	layers_finish();
 	kde_server_decoration_finish();

@@ -72,6 +72,12 @@ ssd_titlebar_create(struct ssd *ssd)
 		wlr_scene_node_set_position(&subtree->corner_right->node,
 			width - corner_width, -rc.theme->border_width);
 
+		if (rc.blur.enabled && rc.blur.passes > 0) {
+			wlr_scene_buffer_set_backdrop_blur(subtree->bar, true);
+			wlr_scene_buffer_set_backdrop_blur(subtree->corner_left, true);
+			wlr_scene_buffer_set_backdrop_blur(subtree->corner_right, true);
+		}
+
 		/* Title */
 		subtree->title = scaled_font_buffer_create_for_titlebar(
 			subtree->tree, theme->titlebar_height,

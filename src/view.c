@@ -9,9 +9,11 @@
 #include <wlr/types/wlr_security_context_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include "action.h"
+#include "animation.h"
 #include "buffer.h"
 #include "common/box.h"
 #include "common/list.h"
+#include "common/macros.h"
 #include "common/match.h"
 #include "common/mem.h"
 #include "common/string-helpers.h"
@@ -536,6 +538,8 @@ view_on_output(struct view *view, struct output *output)
 	return (view->outputs & output->id_bit) != 0;
 }
 
+static void view_reset_scene_transform(struct view *view);
+
 void
 view_move(struct view *view, int x, int y)
 {
@@ -551,6 +555,10 @@ void
 view_moved(struct view *view)
 {
 	assert(view);
+	/* A settled geometry change clears any leftover animation mapping */
+	if (!view->animation && !view->zoom_animation) {
+		view_reset_scene_transform(view);
+	}
 	wlr_scene_node_set_position(&view->scene_tree->node,
 		view->current.x, view->current.y);
 	/*
@@ -573,6 +581,10 @@ void
 view_move_resize(struct view *view, struct wlr_box geo)
 {
 	assert(view);
+	/* Any genuine geometry change invalidates a leftover animation mapping */
+	if (!view->animation && !view->zoom_animation) {
+		view_reset_scene_transform(view);
+	}
 	if (view->impl->configure) {
 		view->impl->configure(view, geo);
 	}
@@ -727,6 +739,110 @@ view_adjust_size(struct view *view, int *w, int *h)
 }
 
 static void
+finish_animation(struct wl_listener *listener, void *data)
+{
+	struct view *view = wl_container_of(listener, view, animation_finished);
+	/*
+	 * The animation is about to be freed. Detach our listener first,
+	 * otherwise the next animation would re-add a link that still points
+	 * into freed memory and corrupt the signal list.
+	 */
+	wl_list_remove(&view->animation_finished.link);
+	wl_list_init(&view->animation_finished.link);
+	view_update_visibility(view);
+}
+
+/*
+ * Geometry (move/resize) animation helpers.
+ *
+ * The real geometry change happens as usual; the animation only remaps the
+ * view's scene transform node so that the change is interpolated visually.
+ */
+static struct wlr_box
+view_capture_geometry(struct view *view)
+{
+	struct wlr_box box = { 0 };
+	if (!view->scene_tree) {
+		return box;
+	}
+	struct wlr_box src = { 0 };
+	wlr_scene_node_get_source_box(&view->scene_tree->node, &src);
+	if (wlr_box_empty(&src)) {
+		return box;
+	}
+	box.x = view->current.x + src.x;
+	box.y = view->current.y + src.y;
+	box.width = src.width;
+	box.height = src.height;
+	return box;
+}
+
+static void
+view_reset_scene_transform(struct view *view)
+{
+	if (!view->scene_tree) {
+		return;
+	}
+	struct wlr_scene_transform *transform =
+		wlr_scene_transform_from_node(&view->scene_tree->node);
+	struct wlr_box empty = { 0 };
+	wlr_scene_transform_set_dst_box(transform, &empty);
+	wlr_scene_transform_set_opacity(transform, 1.0f);
+}
+
+static void
+view_stop_zoom_animation(struct view *view)
+{
+	if (!view->zoom_animation) {
+		return;
+	}
+	struct animation *animation = view->zoom_animation;
+	view->zoom_animation = NULL;
+	animation_finish(animation);
+}
+
+static void
+view_stop_geometry_animation(struct view *view)
+{
+	if (!view->animation) {
+		return;
+	}
+	struct animation *animation = view->animation;
+	view->animation = NULL;
+	view->zoom_animation = NULL;
+	animation_finish(animation);
+}
+
+static void
+view_animate_geometry(struct view *view, const struct wlr_box *from)
+{
+	if (!view->scene_tree || wlr_box_empty(from)
+			|| !view->output || !view->output->wlr_output) {
+		return;
+	}
+
+	view_stop_zoom_animation(view);
+
+	struct wlr_box to = {
+		.x = view->pending.x,
+		.y = view->pending.y,
+		.width = view->pending.width,
+		.height = view->pending.height,
+	};
+	if (to.width < 1 || to.height < 1 || wlr_box_equal(from, &to)) {
+		return;
+	}
+
+	view_stop_geometry_animation(view);
+
+	struct animation *animation = geometry_animation_start(view, from, &to,
+		0.25, animation_curve_cubic_in);
+	if (animation) {
+		view->animation = animation;
+	}
+}
+
+static void
 _minimize(struct view *view, bool minimized, bool *need_refocus)
 {
 	assert(view);
@@ -738,9 +854,38 @@ _minimize(struct view *view, bool minimized, bool *need_refocus)
 		view->impl->minimize(view, minimized);
 	}
 
+	/*
+	 * A zoom animation may still be running from the opposite transition
+	 * (rapid minimize/un-minimize). It writes to the same transform node,
+	 * so finish it before starting the new one.
+	 */
+	view_stop_zoom_animation(view);
+
 	view->minimized = minimized;
 	wl_signal_emit_mutable(&view->events.minimized, NULL);
-	view_update_visibility(view);
+	if (minimized) {
+		view->animation_finished.notify = finish_animation;
+		struct animation *animation =
+			minimize_animation_start(view, true);
+		view->zoom_animation = animation;
+		if (animation) {
+			/*
+			 * Make sure the link is not still queued on a previous
+			 * animation that hasn't finished yet.
+			 */
+			wl_list_remove(&view->animation_finished.link);
+			wl_list_init(&view->animation_finished.link);
+			wl_signal_add(&animation->events.finished,
+				&view->animation_finished);
+		} else {
+			/* Nothing to animate: hide the view immediately */
+			view_update_visibility(view);
+		}
+	} else {
+		view_update_visibility(view);
+		view->zoom_animation =
+			minimize_animation_start(view, false);
+	}
 
 	/*
 	 * Need to focus a different view when:
@@ -808,6 +953,16 @@ view_minimize(struct view *view, bool minimized)
 	if (need_refocus) {
 		if (minimized) {
 			desktop_focus_topmost_view();
+			/*
+			 * Focusing the next view raises it to the top of the
+			 * scene tree, which would immediately cover the view
+			 * that is still playing its minimize animation. Keep
+			 * the minimizing view on top until the animation hides
+			 * it on finish.
+			 */
+			if (root->zoom_animation && root->scene_tree) {
+				wlr_scene_node_raise_to_top(&root->scene_tree->node);
+			}
 		} else {
 			desktop_focus_view(view, /* raise */ true);
 		}
@@ -1422,6 +1577,8 @@ view_maximize(struct view *view, enum view_axis axis)
 		return;
 	}
 
+	struct wlr_box animation_from = view_capture_geometry(view);
+
 	bool store_natural_geometry = !in_interactive_move(view);
 	view_set_shade(view, false);
 
@@ -1458,6 +1615,7 @@ view_maximize(struct view *view, enum view_axis axis)
 	} else {
 		view_apply_special_geometry(view);
 	}
+	view_animate_geometry(view, &animation_from);
 }
 
 void
@@ -2035,6 +2193,8 @@ view_snap_to_edge(struct view *view, enum lab_edge edge,
 		return;
 	}
 
+	struct wlr_box animation_from = view_capture_geometry(view);
+
 	bool store_natural_geometry = !in_interactive_move(view);
 	view_set_shade(view, false);
 
@@ -2092,6 +2252,7 @@ view_snap_to_edge(struct view *view, enum lab_edge edge,
 	view->tiled = edge;
 	view_notify_tiled(view);
 	view_apply_tiled_geometry(view);
+	view_animate_geometry(view, &animation_from);
 }
 
 void
@@ -2110,6 +2271,8 @@ view_snap_to_region(struct view *view, struct region *region)
 		return;
 	}
 
+	struct wlr_box animation_from = view_capture_geometry(view);
+
 	bool store_natural_geometry = !in_interactive_move(view);
 	view_set_shade(view, false);
 
@@ -2124,6 +2287,7 @@ view_snap_to_region(struct view *view, struct region *region)
 	view->tiled_region = region;
 	view_notify_tiled(view);
 	view_apply_region_geometry(view);
+	view_animate_geometry(view, &animation_from);
 }
 
 void
@@ -2486,6 +2650,8 @@ view_init(struct view *view)
 	view->capture.scene = wlr_scene_create();
 	view->capture.scene->restack_xwayland_surfaces = false;
 	wl_list_init(&view->capture.on_capture_source_destroy.link);
+	wl_list_init(&view->animation_finished.link);
+	view->animation = NULL;
 }
 
 void
@@ -2508,6 +2674,7 @@ view_destroy(struct view *view)
 	wl_list_remove(&view->set_title.link);
 	wl_list_remove(&view->destroy.link);
 	wl_list_remove(&view->capture.on_capture_source_destroy.link);
+	wl_list_remove(&view->animation_finished.link);
 
 	wlr_scene_node_destroy(&view->capture.scene->tree.node);
 

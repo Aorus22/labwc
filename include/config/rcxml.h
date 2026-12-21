@@ -68,6 +68,75 @@ struct workspace_config {
 	char *name;
 };
 
+/*
+ * Blur settings for ext-background-effect-v1 surfaces.
+ *
+ * Values are the result of applying <preset> first and then overriding
+ * with any explicitly configured elements (tracked by the *_set flags).
+ * The *_set flags are only set when the corresponding element is present
+ * in rc.xml, making the order of elements irrelevant.
+ */
+struct blur_config {
+	bool enabled;
+	char preset[32];
+	/* Opt-in specular/inner-shadow rim drawn by the compositor. */
+	bool edge_highlights;
+	/*
+	 * Layer-shell namespaces that always get backdrop blur even without a
+	 * client blur region (e.g. a bar that paints translucent widget islands).
+	 */
+	char layers[8][64];
+	int layers_len;
+	char apps[16][64];
+	int apps_len;
+
+	int passes;
+	float radius;
+	float noise;
+	float brightness;
+	float contrast;
+	float saturation;
+	float tint[4];          /* straight, rgb in [0, 1] */
+	float tint_strength;
+	float strength;
+	float bezel;
+	float thickness;
+	float ior;
+	float dispersion;
+	float specular;
+	float specular_saturation;
+	float scale_ratio;
+	float inner_shadow_blur;
+	float inner_shadow_spread;
+	float inner_shadow_color[4];
+	/* Legacy scalar inner shadow, parsed but unused. */
+	float inner_shadow;
+	float refraction;
+
+	bool enabled_set;
+	bool passes_set;
+	bool radius_set;
+	bool noise_set;
+	bool brightness_set;
+	bool contrast_set;
+	bool saturation_set;
+	bool tint_set;
+	bool tint_strength_set;
+	bool strength_set;
+	bool bezel_set;
+	bool thickness_set;
+	bool ior_set;
+	bool dispersion_set;
+	bool specular_set;
+	bool specular_saturation_set;
+	bool scale_ratio_set;
+	bool inner_shadow_blur_set;
+	bool inner_shadow_spread_set;
+	bool inner_shadow_color_set;
+	bool inner_shadow_set;
+	bool refraction_set;
+};
+
 struct rcxml {
 	/* from command line */
 	char *config_dir;
@@ -222,6 +291,21 @@ struct rcxml {
 	float mag_scale;
 	float mag_increment;
 	bool mag_filter;
+
+	/* Background blur (ext-background-effect-v1) */
+	struct blur_config blur;
+
+	/* Window animations */
+	struct {
+		enum minimize_animation_style {
+			MINIMIZE_ANIM_WINDOWS = 0,
+			MINIMIZE_ANIM_MACOS,
+			MINIMIZE_ANIM_CLASSIC,
+			MINIMIZE_ANIM_OFF,
+		} minimize_style;
+		/* Duration in ms (0 = style default) */
+		int minimize_duration_ms;
+	} animations;
 };
 
 /* defined in main.c */

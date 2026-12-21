@@ -288,7 +288,12 @@ static void
 handle_commit(struct wl_listener *listener, void *data)
 {
 	struct view *view = wl_container_of(listener, view, commit);
-	assert(data && data == view->surface);
+	/*
+	 * wlr_surface.events.commit is emitted without data (NULL) by wlroots,
+	 * see types/wlr_compositor.c: wl_signal_emit_mutable(&surface->events.commit, NULL).
+	 * Take the surface from the view instead of the signal payload.
+	 */
+	assert(view->surface);
 
 	/* Must receive commit signal before accessing surface->current* */
 	struct wlr_surface_state *state = &view->surface->current;
@@ -1009,8 +1014,8 @@ xwayland_view_create(struct wlr_xwayland_surface *xsurface, bool mapped)
 	xsurface->data = view;
 
 	view->workspace = server.workspaces.current;
-	view->scene_tree = lab_wlr_scene_tree_create(
-		view->workspace->view_trees[VIEW_LAYER_NORMAL]);
+	view->scene_tree = &lab_wlr_scene_transform_create(
+		view->workspace->view_trees[VIEW_LAYER_NORMAL])->tree;
 	wlr_scene_node_set_enabled(&view->scene_tree->node, false);
 	node_descriptor_create(&view->scene_tree->node,
 		LAB_NODE_VIEW, view, /*data*/ NULL);

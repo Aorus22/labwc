@@ -251,13 +251,8 @@
     The following keybind modifiers are supported:
       W - window/super/logo
       A - alt
-      S - shift
       C - ctrl
-
-    Note that the names above are only for modifiers. To use them as stand-
-    alone keybinds, use Super_L, Alt_L, or Shift_L respectively (or their
-    _R counterparts if desired). Ctrl_L and Ctrl_R are not supported as
-    keybinds.
+      S - shift
 
     Use <keyboard><default /> to load all the default keybinds (those listed
     below). If the default keybinds are largely what you want, a sensible
@@ -321,31 +316,6 @@
     <keybind key="XF86MonBrightnessDown">
       <action name="Execute" command="brightnessctl set 10%-" />
     </keybind>
-    <!--
-    The following keys combinations are not bound by default, but the examples show how users can associate then with programs
-    -->
-    <!--
-    <keybind key="XF86Display">
-      <action name="Execute">
-        <command>wdisplays</command>
-      </action>
-    </keybind>
-    <keybind key="XF86Mail">
-      <action name="Execute" command="convey" />
-    </keybind>
-    <keybind key="XF86MyComputer">
-    	<action name="Execute" command="spiral" />
-    </keybind>
-    <keybind key="XF86Calculator">
-    	<action name="Execute" command="gnome-calculator" />
-    </keybind>
-    <keybind key="XF86Music">
-    	<action name="Execute" command="decibels" />
-    </keybind>
-    <keybind key="XF86WWW">
-      <action name="Execute" command = "firefox" />
-    </keybind>
-    -->
   <!-- SnapToRegion via W-Numpad -->
   <!--
     <keybind key="W-KP_7">
@@ -749,5 +719,57 @@
     <increment>0.2</increment>
     <useFilter>yes</useFilter>
   </magnifier>
+
+  <!--
+    Background blur for clients using ext-background-effect-v1.
+
+    'enabled' toggles the feature. Changing it requires restarting the
+    compositor; all other settings are applied on SIGHUP.
+
+    'preset' selects a starting point for the values below:
+      - 'liquidGlass' macOS Tahoe-like liquid glass
+      - 'frosted'     classic frosted glass
+      - 'custom'      default values, overridden by explicit elements
+      - 'off'         same as <enabled>no</enabled>
+
+    Explicitly configured elements always override the preset, regardless
+    of their order in the file. 'tint' uses '#rrggbb'.
+  -->
+  <blur>
+    <enabled>yes</enabled>
+    <preset>liquidGlass</preset>
+
+    <!-- Blur reach and quality. The lens does most of the glassy work, so
+         the blur itself can stay light. -->
+    <passes>2</passes>
+    <radius>10</radius>
+    <noise>0.02</noise>
+    <brightness>1.02</brightness>
+    <contrast>1.02</contrast>
+    <saturation>1.15</saturation>
+    <strength>1.0</strength>
+
+    <!-- Tint color (#rrggbb) and strength (0-1) -->
+    <tint>#ffffff</tint>
+    <tintStrength>0.05</tintStrength>
+
+    <!-- Rounded-rect mask radius in logical pixels (0-64) -->
+    <cornerRadius>24</cornerRadius>
+
+    <!-- Liquid-glass lens: bezel width and glass thickness in logical px,
+         refractive index, dispersion, master refraction scale (0-1) -->
+    <bezel>36</bezel>
+    <thickness>48</thickness>
+    <ior>2.2</ior>
+    <dispersion>0.12</dispersion>
+    <refraction>1.0</refraction>
+
+    <!-- Specular edge highlight (0-1) and saturation boost -->
+    <specular>0.55</specular>
+    <specularSaturation>2.5</specularSaturation>
+
+    <!-- Edge darkening inside the glass (0-1) -->
+    <innerShadow>0.30</innerShadow>
+  </blur>
 
 </labwc_config>

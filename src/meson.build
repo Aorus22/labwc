@@ -1,5 +1,8 @@
 labwc_sources = files(
+  'action-ipc.c',
   'action.c',
+  'animation.c',
+  'blur.c',
   'buffer.c',
   'debug.c',
   'desktop.c',
@@ -30,6 +33,7 @@ labwc_sources = files(
   'view.c',
   'view-impl-common.c',
   'window-rules.c',
+  'workspace-transition.c',
   'workspaces.c',
   'xdg.c',
   'xdg-popup.c',
@@ -48,6 +52,7 @@ if have_libsfdo
   )
 endif
 
+subdir('animations')
 subdir('common')
 subdir('config')
 subdir('cycle')

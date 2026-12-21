@@ -14,6 +14,7 @@
 #include "common/macros.h"
 #include "common/mem.h"
 #include "common/scene-helpers.h"
+#include "common/spawn.h"
 #include "config/rcxml.h"
 #include "decorations.h"
 #include "foreign-toplevel/foreign.h"
@@ -332,12 +333,9 @@ handle_commit(struct wl_listener *listener, void *data)
 		 * actual geometry (size *and* position, depending on the edge
 		 * from which the resize was attempted). When no other
 		 * configure is pending, re-sync the pending geometry with the
-		 * actual view. Fullscreen, fully maximized and tiled views must
-		 * retain the compositor's requested size for subsequent configures.
+		 * actual view.
 		 */
-		if (!view->pending_configure_serial && !view->fullscreen
-				&& view->maximized != VIEW_AXIS_BOTH
-				&& !view_is_tiled(view)) {
+		if (!view->pending_configure_serial) {
 			snap_constraints_update(view);
 			view->pending = view->current;
 
@@ -428,12 +426,9 @@ handle_configure_timeout(void *data)
 	center_fullscreen_if_needed(view);
 	view_moved(view);
 
-	/* Preserve the requested size for fullscreen/fully maximized/tiled views. */
-	if (!view->fullscreen && view->maximized != VIEW_AXIS_BOTH
-			&& !view_is_tiled(view)) {
-		snap_constraints_update(view);
-		view->pending = view->current;
-	}
+	/* Re-sync pending view with current state */
+	snap_constraints_update(view);
+	view->pending = view->current;
 
 	return 0; /* ignored per wl_event_loop docs */
 }
@@ -563,15 +558,14 @@ handle_request_fullscreen(struct wl_listener *listener, void *data)
 static void
 handle_request_show_window_menu(struct wl_listener *listener, void *data)
 {
-	struct xdg_toplevel_view *xdg_toplevel_view = wl_container_of(
-		listener, xdg_toplevel_view, request_show_window_menu);
+	(void)listener;
+	(void)data;
 
-	struct menu *menu = menu_get_by_id("client-menu");
-	assert(menu);
-	menu->triggered_by_view = &xdg_toplevel_view->base;
-
-	struct wlr_cursor *cursor = server.seat.cursor;
-	menu_open_root(menu, cursor->x, cursor->y);
+	/* CSD clients request a window menu through xdg-shell; unlike SSD,
+	 * this request does not go through the rc.xml Title mouse context.
+	 * Route it through the same DMS helper so its IPC and native-menu
+	 * fallback are used consistently. */
+	spawn_async_no_shell("/home/aorus/.local/bin/aorus-labwc-windowmenu");
 }
 
 static void
@@ -1047,8 +1041,8 @@ handle_new_xdg_toplevel(struct wl_listener *listener, void *data)
 	}
 
 	view->workspace = server.workspaces.current;
-	view->scene_tree = lab_wlr_scene_tree_create(
-		view->workspace->view_trees[VIEW_LAYER_NORMAL]);
+	view->scene_tree = &lab_wlr_scene_transform_create(
+		view->workspace->view_trees[VIEW_LAYER_NORMAL])->tree;
 	wlr_scene_node_set_enabled(&view->scene_tree->node, false);
 
 	struct wlr_scene_tree *tree = wlr_scene_xdg_surface_create(

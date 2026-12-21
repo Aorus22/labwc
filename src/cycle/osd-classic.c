@@ -121,7 +121,11 @@ cycle_osd_classic_init(struct cycle_osd_output *osd_output)
 		.width = w,
 		.height = h,
 	};
-	lab_scene_rect_create(osd_output->tree, &bg_opts);
+	struct lab_scene_rect *bg =
+		lab_scene_rect_create(osd_output->tree, &bg_opts);
+	if (rc.blur.enabled && rc.blur.passes > 0 && bg->fill) {
+		wlr_scene_rect_set_backdrop_blur(bg->fill, true);
+	}
 
 	int y = padding;
 

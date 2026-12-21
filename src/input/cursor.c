@@ -558,7 +558,10 @@ cursor_update_common(const struct cursor_context *ctx,
 	if (seat->pressed.ctx.surface && ctx->surface != seat->pressed.ctx.surface
 			&& !update_pressed_surface(seat, ctx)
 			&& !seat->drag.active) {
-		if (notified_ctx) {
+		bool pressed_view_active = !seat->pressed.ctx.view
+			|| seat->pressed.ctx.view->visible_on_all_workspaces
+			|| seat->pressed.ctx.view->workspace == server.workspaces.current;
+		if (notified_ctx && pressed_view_active) {
 			/*
 			 * Button has been pressed while over another
 			 * surface and is still held down.  Just send
@@ -572,7 +575,9 @@ cursor_update_common(const struct cursor_context *ctx,
 			notified_ctx->sx = server.seat.cursor->x - lx;
 			notified_ctx->sy = server.seat.cursor->y - ly;
 		}
-		return;
+		if (pressed_view_active) {
+			return;
+		}
 	}
 
 	if (notified_ctx) {
@@ -740,10 +745,7 @@ static void
 warp_cursor_to_constraint_hint(struct seat *seat,
 		struct wlr_pointer_constraint_v1 *constraint)
 {
-	struct view *view = server.active_view;
-	struct wlr_layer_surface_v1 *layer = server.seat.focused_layer;
-	struct wlr_surface *surface = constraint ? constraint->surface : NULL;
-	if (!surface || (!view && !layer)) {
+	if (!server.active_view) {
 		return;
 	}
 
@@ -751,19 +753,9 @@ warp_cursor_to_constraint_hint(struct seat *seat,
 			& WLR_POINTER_CONSTRAINT_V1_STATE_CURSOR_HINT) {
 		double sx = constraint->current.cursor_hint.x;
 		double sy = constraint->current.cursor_hint.y;
-		int x = 0;
-		int y = 0;
-		if (view && view->surface == surface) {
-			x = view->current.x;
-			y = view->current.y;
-		} else if (layer && layer->surface == surface) {
-			struct wlr_scene_tree *scene_tree = surface->data;
-			x = scene_tree->node.x;
-			y = scene_tree->node.y;
-		} else {
-			return;
-		}
-		wlr_cursor_warp(seat->cursor, NULL, x + sx, y + sy);
+		wlr_cursor_warp(seat->cursor, NULL,
+			server.active_view->current.x + sx,
+			server.active_view->current.y + sy);
 
 		/* Make sure we are not sending unnecessary surface movements */
 		wlr_seat_pointer_warp(seat->wlr_seat, sx, sy);
@@ -775,9 +767,13 @@ handle_constraint_commit(struct wl_listener *listener, void *data)
 {
 	struct seat *seat = wl_container_of(listener, seat, constraint_commit);
 	struct wlr_pointer_constraint_v1 *constraint = seat->current_constraint;
-	/* Prevents unused variable warning when compiled without asserts */
-	(void)constraint;
-	assert(constraint->surface == data);
+	/*
+	 * wlroots 0.21 can send commits from another surface (e.g. parent
+	 * of a constrained subsurface) or from a stale listener. This handler
+	 * is only a debug invariant; do not abort the whole compositor.
+	 */
+	if (!constraint || constraint->surface != data)
+		return;
 }
 
 static void
@@ -785,7 +781,14 @@ handle_constraint_destroy(struct wl_listener *listener, void *data)
 {
 	struct constraint *constraint = wl_container_of(listener, constraint,
 		destroy);
-	struct wlr_pointer_constraint_v1 *wlr_constraint = data;
+	/*
+	 * wlroots 0.21 sends NULL data for destroy signals that take no
+	 * argument, so do not rely on data. Grab the object from labwc's own
+	 * struct; otherwise seat->current_constraint is never cleared and
+	 * becomes a dangling pointer (crashes on pointer lock, e.g. browser
+	 * games).
+	 */
+	struct wlr_pointer_constraint_v1 *wlr_constraint = constraint->constraint;
 	struct seat *seat = constraint->seat;
 
 	wl_list_remove(&constraint->destroy.link);
@@ -814,9 +817,7 @@ create_constraint(struct wl_listener *listener, void *data)
 	wl_signal_add(&wlr_constraint->events.destroy, &constraint->destroy);
 
 	struct view *view = server.active_view;
-	struct wlr_layer_surface_v1 *layer = server.seat.focused_layer;
-	if ((view && view->surface == wlr_constraint->surface)
-			|| (layer && layer->surface == wlr_constraint->surface)) {
+	if (view && view->surface == wlr_constraint->surface) {
 		constrain_cursor(wlr_constraint);
 	}
 }
@@ -855,13 +856,7 @@ constrain_cursor(struct wlr_pointer_constraint_v1
 static void
 apply_constraint(struct seat *seat, struct wlr_pointer *pointer, double *x, double *y)
 {
-	struct view *view = server.active_view;
-	struct wlr_layer_surface_v1 *layer = server.seat.focused_layer;
-	struct wlr_surface *surface = seat->current_constraint
-		? seat->current_constraint->surface
-		: NULL;
-
-	if (!surface || (!view && !layer)) {
+	if (!server.active_view) {
 		return;
 	}
 	if (!seat->current_constraint
@@ -874,16 +869,8 @@ apply_constraint(struct seat *seat, struct wlr_pointer *pointer, double *x, doub
 	double sx = seat->cursor->x;
 	double sy = seat->cursor->y;
 
-	if (view && view->surface == surface) {
-		sx -= view->current.x;
-		sy -= view->current.y;
-	} else if (layer && layer->surface == surface) {
-		struct wlr_scene_tree *scene_tree = surface->data;
-		sx -= scene_tree->node.x;
-		sy -= scene_tree->node.y;
-	} else {
-		return;
-	}
+	sx -= server.active_view->current.x;
+	sy -= server.active_view->current.y;
 
 	double sx_confined, sy_confined;
 	if (!wlr_region_confine(&seat->current_constraint->region, sx, sy,

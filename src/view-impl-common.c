@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* view-impl-common.c: common code for shell view->impl functions */
 #include "view-impl-common.h"
+#include "animation.h"
 #include "foreign-toplevel/foreign.h"
 #include "labwc.h"
 #include "view.h"
@@ -18,6 +19,8 @@ view_impl_map(struct view *view)
 
 	if (!view->been_mapped) {
 		window_rules_apply(view, LAB_WINDOW_RULE_EVENT_ON_FIRST_MAP);
+		view->zoom_animation =
+			zoom_animation_start(view, 0.3, animation_curve_overshoot_in);
 	}
 
 	/*

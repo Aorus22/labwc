@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "config/rcxml.h"
 #include <assert.h>
+#include <ctype.h>
 #include <glib.h>
 #include <libxml/parser.h>
 #include <stdbool.h>
@@ -41,6 +42,100 @@
 
 /* for backward compatibility of <mouse><scrollFactor> */
 static double mouse_scroll_factor = -1;
+
+/*
+ * Blur presets. "custom" starts from the default (frosted) values, which
+ * are also defined in rcxml_init().
+ */
+struct blur_preset {
+	const char *name;
+	int passes;
+	float radius;
+	float noise;
+	float brightness;
+	float contrast;
+	float saturation;
+	float tint[4];
+	float tint_strength;
+	float strength;
+	float bezel;
+	float thickness;
+	float ior;
+	float dispersion;
+	float specular;
+	float specular_saturation;
+	float inner_shadow;
+	float refraction;
+};
+
+static const struct blur_preset blur_presets[] = {
+	{
+		.name = "frosted",
+		.passes = 2,
+		.radius = 20.0f,
+		.noise = 0.015f,
+		.brightness = 1.0f,
+		.contrast = 1.0f,
+		.saturation = 1.05f,
+		.tint = { 1.0f, 1.0f, 1.0f, 1.0f },
+		.tint_strength = 0.0f,
+		.strength = 1.0f,
+		.bezel = 20.0f,
+		.thickness = 16.0f,
+		.ior = 1.5f,
+		.dispersion = 0.02f,
+		.specular = 0.25f,
+		.specular_saturation = 1.5f,
+		.inner_shadow = 0.15f,
+		.refraction = 0.0f,
+	},
+	{
+		.name = "liquidGlass",
+		.passes = 2,
+		.radius = 10.0f,
+		.noise = 0.02f,
+		.brightness = 1.02f,
+		.contrast = 1.02f,
+		.saturation = 1.15f,
+		.tint = { 1.0f, 1.0f, 1.0f, 1.0f },
+		.tint_strength = 0.05f,
+		.strength = 1.0f,
+		.bezel = 36.0f,
+		.thickness = 48.0f,
+		.ior = 2.2f,
+		.dispersion = 0.12f,
+		.specular = 0.55f,
+		.specular_saturation = 2.5f,
+		.inner_shadow = 0.30f,
+		.refraction = 1.0f,
+	},
+};
+
+/* Parse a '#rrggbb' color into a straight float RGBA value. */
+static bool
+parse_hex_color(const char *str, float color[4])
+{
+	if (!str || str[0] != '#' || strlen(str) != 7) {
+		return false;
+	}
+
+	float rgb[3];
+	for (int i = 0; i < 3; i++) {
+		const char *hex = &str[1 + i * 2];
+		if (!isxdigit((unsigned char)hex[0])
+				|| !isxdigit((unsigned char)hex[1])) {
+			return false;
+		}
+		char buf[3] = { hex[0], hex[1], '\0' };
+		rgb[i] = (float)strtol(buf, NULL, 16) / 255.0f;
+	}
+
+	color[0] = rgb[0];
+	color[1] = rgb[1];
+	color[2] = rgb[2];
+	color[3] = 1.0f;
+	return true;
+}
 
 enum font_place {
 	FONT_PLACE_NONE = 0,
@@ -639,6 +734,22 @@ fill_mousebind(xmlNode *node, const char *context)
 	lab_xml_get_bool(node, "overrideInhibition", &mousebind->override_inhibition);
 
 	append_parsed_actions(node, &mousebind->actions);
+
+	/*
+	 * replaceActions="yes" removes earlier (built-in default) mousebinds
+	 * with the same context/button/event, so the user can fully override
+	 * a default binding instead of appending to it.
+	 */
+	bool replace_actions = false;
+	lab_xml_get_bool(node, "replaceActions", &replace_actions);
+	if (replace_actions) {
+		struct mousebind *m, *tmp;
+		wl_list_for_each_safe(m, tmp, &rc.mousebinds, link) {
+			if (m != mousebind && mousebind_the_same(m, mousebind)) {
+				wl_list_remove(&m->link);
+			}
+		}
+	}
 }
 
 static void
@@ -1494,6 +1605,121 @@ entry(xmlNode *node, char *nodename, char *content)
 		rc.mag_increment = MAX(0, rc.mag_increment);
 	} else if (!strcasecmp(nodename, "useFilter.magnifier")) {
 		set_bool(content, &rc.mag_filter);
+	} else if (!strcasecmp(nodename, "enabled.blur")) {
+		set_bool(content, &rc.blur.enabled);
+		rc.blur.enabled_set = true;
+	} else if (!strcasecmp(nodename, "preset.blur")) {
+		snprintf(rc.blur.preset, sizeof(rc.blur.preset), "%s", content);
+	} else if (!strcasecmp(nodename, "edgeHighlights.blur")) {
+		set_bool(content, &rc.blur.edge_highlights);
+	} else if (!strcasecmp(nodename, "blurLayer.blur")) {
+		if (rc.blur.layers_len < 8) {
+			snprintf(rc.blur.layers[rc.blur.layers_len],
+				sizeof(rc.blur.layers[0]), "%s", content);
+			rc.blur.layers_len++;
+		}
+	} else if (!strcasecmp(nodename, "blurApp.blur")) {
+		if (rc.blur.apps_len < 16) {
+			snprintf(rc.blur.apps[rc.blur.apps_len],
+				sizeof(rc.blur.apps[0]), "%s", content);
+			rc.blur.apps_len++;
+		}
+	} else if (!strcasecmp(nodename, "passes.blur")) {
+		rc.blur.passes = atoi(content);
+		rc.blur.passes_set = true;
+	} else if (!strcasecmp(nodename, "radius.blur")) {
+		set_float(content, &rc.blur.radius);
+		rc.blur.radius_set = true;
+	} else if (!strcasecmp(nodename, "noise.blur")) {
+		set_float(content, &rc.blur.noise);
+		rc.blur.noise_set = true;
+	} else if (!strcasecmp(nodename, "brightness.blur")) {
+		set_float(content, &rc.blur.brightness);
+		rc.blur.brightness_set = true;
+	} else if (!strcasecmp(nodename, "contrast.blur")) {
+		set_float(content, &rc.blur.contrast);
+		rc.blur.contrast_set = true;
+	} else if (!strcasecmp(nodename, "saturation.blur")) {
+		set_float(content, &rc.blur.saturation);
+		rc.blur.saturation_set = true;
+	} else if (!strcasecmp(nodename, "strength.blur")) {
+		set_float(content, &rc.blur.strength);
+		rc.blur.strength_set = true;
+	} else if (!strcasecmp(nodename, "tint.blur")) {
+		if (parse_hex_color(content, rc.blur.tint)) {
+			rc.blur.tint_set = true;
+		} else {
+			wlr_log(WLR_ERROR,
+				"invalid value for <blur><tint>: '%s'", content);
+		}
+	} else if (!strcasecmp(nodename, "tintStrength.blur")) {
+		set_float(content, &rc.blur.tint_strength);
+		rc.blur.tint_strength_set = true;
+	} else if (!strcasecmp(nodename, "bezel.blur")) {
+		set_float(content, &rc.blur.bezel);
+		rc.blur.bezel_set = true;
+	} else if (!strcasecmp(nodename, "thickness.blur")) {
+		set_float(content, &rc.blur.thickness);
+		rc.blur.thickness_set = true;
+	} else if (!strcasecmp(nodename, "ior.blur")) {
+		set_float(content, &rc.blur.ior);
+		rc.blur.ior_set = true;
+	} else if (!strcasecmp(nodename, "dispersion.blur")) {
+		set_float(content, &rc.blur.dispersion);
+		rc.blur.dispersion_set = true;
+	} else if (!strcasecmp(nodename, "specular.blur")) {
+		set_float(content, &rc.blur.specular);
+		rc.blur.specular_set = true;
+	} else if (!strcasecmp(nodename, "specularSaturation.blur")) {
+		set_float(content, &rc.blur.specular_saturation);
+		rc.blur.specular_saturation_set = true;
+	} else if (!strcasecmp(nodename, "scaleRatio.blur")) {
+		set_float(content, &rc.blur.scale_ratio);
+		rc.blur.scale_ratio_set = true;
+	} else if (!strcasecmp(nodename, "innerShadowBlur.blur")) {
+		set_float(content, &rc.blur.inner_shadow_blur);
+		rc.blur.inner_shadow_blur_set = true;
+	} else if (!strcasecmp(nodename, "innerShadowSpread.blur")) {
+		set_float(content, &rc.blur.inner_shadow_spread);
+		rc.blur.inner_shadow_spread_set = true;
+	} else if (!strcasecmp(nodename, "innerShadowColor.blur")) {
+		if (parse_hex_color(content, rc.blur.inner_shadow_color)) {
+			rc.blur.inner_shadow_color_set = true;
+		} else {
+			wlr_log(WLR_ERROR,
+				"invalid value for <blur><innerShadowColor>: '%s'", content);
+		}
+	} else if (!strcasecmp(nodename, "innerShadow.blur")) {
+		set_float(content, &rc.blur.inner_shadow);
+		rc.blur.inner_shadow_set = true;
+	} else if (!strcasecmp(nodename, "refraction.blur")) {
+		set_float(content, &rc.blur.refraction);
+		rc.blur.refraction_set = true;
+	} else if (!strcasecmp(nodename, "minimizeStyle.animations")) {
+		if (!strcasecmp(content, "windows") || !strcasecmp(content, "win11")) {
+			rc.animations.minimize_style = MINIMIZE_ANIM_WINDOWS;
+		} else if (!strcasecmp(content, "macos") || !strcasecmp(content, "scale")) {
+			rc.animations.minimize_style = MINIMIZE_ANIM_MACOS;
+		} else if (!strcasecmp(content, "classic")) {
+			rc.animations.minimize_style = MINIMIZE_ANIM_CLASSIC;
+		} else if (!strcasecmp(content, "off") || !strcasecmp(content, "none")) {
+			rc.animations.minimize_style = MINIMIZE_ANIM_OFF;
+		} else {
+			wlr_log(WLR_ERROR,
+				"invalid value for <animations><minimizeStyle>: '%s'", content);
+		}
+	} else if (!strcasecmp(nodename, "minimizeDuration.animations")) {
+		int ms = atoi(content);
+		if (ms <= 0) {
+			rc.animations.minimize_duration_ms = 0;
+		} else {
+			if (ms < 50) {
+				ms = 50;
+			} else if (ms > 2000) {
+				ms = 2000;
+			}
+			rc.animations.minimize_duration_ms = ms;
+		}
 	} else if (!strcasecmp(nodename, "allow.privilegedInterfaces")) {
 		uint32_t iface_id = parse_privileged_interface(content);
 		if (iface_id) {
@@ -1657,6 +1883,70 @@ rcxml_init(void)
 	rc.mag_scale = 2.0;
 	rc.mag_increment = 0.2;
 	rc.mag_filter = true;
+
+	rc.blur.enabled = true;
+	snprintf(rc.blur.preset, sizeof(rc.blur.preset), "%s", "liquidGlass");
+	/* See <edgeHighlights> in rc.xml. */
+	rc.blur.edge_highlights = true;
+
+	/*
+	 * Defaults follow https://liquidglass.archisvaze.com (SVG version):
+	 * clear glass (tiny blur), strong refraction, thin specular rim, white
+	 * inset shadow and a light tint.
+	 */
+	rc.blur.passes = 1;
+	rc.blur.radius = 1.5f;
+	rc.blur.noise = 0.0f;
+	rc.blur.brightness = 1.0f;
+	rc.blur.contrast = 1.0f;
+	rc.blur.saturation = 1.0f;
+	rc.blur.tint[0] = 1.0f;
+	rc.blur.tint[1] = 1.0f;
+	rc.blur.tint[2] = 1.0f;
+	rc.blur.tint[3] = 1.0f;
+	rc.blur.tint_strength = 0.06f;
+	rc.blur.strength = 1.0f;
+	rc.blur.bezel = 60.0f;
+	rc.blur.thickness = 80.0f;
+	rc.blur.ior = 3.0f;
+	rc.blur.dispersion = 0.0f;
+	rc.blur.specular = 0.5f;
+	rc.blur.specular_saturation = 4.0f;
+	rc.blur.scale_ratio = 1.0f;
+	rc.blur.inner_shadow_blur = 20.0f;
+	rc.blur.inner_shadow_spread = -5.0f;
+	rc.blur.inner_shadow_color[0] = 1.0f;
+	rc.blur.inner_shadow_color[1] = 1.0f;
+	rc.blur.inner_shadow_color[2] = 1.0f;
+	rc.blur.inner_shadow_color[3] = 1.0f;
+	rc.blur.inner_shadow = 0.3f;
+	rc.blur.refraction = 1.0f;
+
+	rc.blur.enabled_set = false;
+	rc.blur.passes_set = false;
+	rc.blur.radius_set = false;
+	rc.blur.noise_set = false;
+	rc.blur.brightness_set = false;
+	rc.blur.contrast_set = false;
+	rc.blur.saturation_set = false;
+	rc.blur.tint_set = false;
+	rc.blur.tint_strength_set = false;
+	rc.blur.strength_set = false;
+	rc.blur.bezel_set = false;
+	rc.blur.thickness_set = false;
+	rc.blur.ior_set = false;
+	rc.blur.dispersion_set = false;
+	rc.blur.specular_set = false;
+	rc.blur.specular_saturation_set = false;
+	rc.blur.scale_ratio_set = false;
+	rc.blur.inner_shadow_blur_set = false;
+	rc.blur.inner_shadow_spread_set = false;
+	rc.blur.inner_shadow_color_set = false;
+	rc.blur.inner_shadow_set = false;
+	rc.blur.refraction_set = false;
+
+	rc.animations.minimize_style = MINIMIZE_ANIM_WINDOWS;
+	rc.animations.minimize_duration_ms = 0;
 }
 
 static void
@@ -1825,8 +2115,144 @@ load_default_window_switcher_fields(void)
 }
 
 static void
+blur_set_preset(const struct blur_preset *preset)
+{
+	struct blur_config *b = &rc.blur;
+	b->passes = preset->passes;
+	b->radius = preset->radius;
+	b->noise = preset->noise;
+	b->brightness = preset->brightness;
+	b->contrast = preset->contrast;
+	b->saturation = preset->saturation;
+	memcpy(b->tint, preset->tint, sizeof(b->tint));
+	b->tint_strength = preset->tint_strength;
+	b->strength = preset->strength;
+	b->bezel = preset->bezel;
+	b->thickness = preset->thickness;
+	b->ior = preset->ior;
+	b->dispersion = preset->dispersion;
+	b->specular = preset->specular;
+	b->specular_saturation = preset->specular_saturation;
+	b->inner_shadow = preset->inner_shadow;
+	b->refraction = preset->refraction;
+}
+
+static const struct blur_preset *
+blur_preset_from_name(const char *name)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(blur_presets); i++) {
+		if (!strcasecmp(name, blur_presets[i].name)) {
+			return &blur_presets[i];
+		}
+	}
+	return NULL;
+}
+
+static void
+blur_apply_preset(void)
+{
+	struct blur_config *b = &rc.blur;
+
+	/* Keep the explicitly configured values around for the override step */
+	struct blur_config explicit = *b;
+
+	/* "custom" and unknown presets start from the defaults (frosted) */
+	blur_set_preset(&blur_presets[0]);
+
+	if (!strcasecmp(b->preset, "off")) {
+		b->enabled = false;
+	} else if (strcasecmp(b->preset, "custom")
+			&& strcasecmp(b->preset, "frosted")) {
+		const struct blur_preset *preset =
+			blur_preset_from_name(b->preset);
+		if (preset) {
+			blur_set_preset(preset);
+		} else {
+			wlr_log(WLR_ERROR,
+				"unknown blur preset '%s', using 'custom'",
+				b->preset);
+		}
+	}
+
+	/* Explicit values override the preset, regardless of XML order */
+	if (explicit.enabled_set) {
+		b->enabled = explicit.enabled;
+	}
+	if (explicit.passes_set) {
+		b->passes = explicit.passes;
+	}
+	if (explicit.radius_set) {
+		b->radius = explicit.radius;
+	}
+	if (explicit.noise_set) {
+		b->noise = explicit.noise;
+	}
+	if (explicit.brightness_set) {
+		b->brightness = explicit.brightness;
+	}
+	if (explicit.contrast_set) {
+		b->contrast = explicit.contrast;
+	}
+	if (explicit.saturation_set) {
+		b->saturation = explicit.saturation;
+	}
+	if (explicit.tint_set) {
+		memcpy(b->tint, explicit.tint, sizeof(b->tint));
+	}
+	if (explicit.tint_strength_set) {
+		b->tint_strength = explicit.tint_strength;
+	}
+	if (explicit.strength_set) {
+		b->strength = explicit.strength;
+	}
+	if (explicit.bezel_set) {
+		b->bezel = explicit.bezel;
+	}
+	if (explicit.thickness_set) {
+		b->thickness = explicit.thickness;
+	}
+	if (explicit.ior_set) {
+		b->ior = explicit.ior;
+	}
+	if (explicit.dispersion_set) {
+		b->dispersion = explicit.dispersion;
+	}
+	if (explicit.specular_set) {
+		b->specular = explicit.specular;
+	}
+	if (explicit.specular_saturation_set) {
+		b->specular_saturation = explicit.specular_saturation;
+	}
+	if (explicit.inner_shadow_set) {
+		b->inner_shadow = explicit.inner_shadow;
+	}
+	if (explicit.refraction_set) {
+		b->refraction = explicit.refraction;
+	}
+
+	b->passes = MAX(0, MIN(b->passes, 5));
+	b->radius = MAX(0.0f, MIN(b->radius, 128.0f));
+	b->noise = MAX(0.0f, MIN(b->noise, 0.2f));
+	b->brightness = MAX(0.5f, MIN(b->brightness, 1.5f));
+	b->contrast = MAX(0.5f, MIN(b->contrast, 1.5f));
+	b->saturation = MAX(0.0f, MIN(b->saturation, 2.0f));
+	b->tint_strength = MAX(0.0f, MIN(b->tint_strength, 1.0f));
+	b->strength = MAX(0.0f, MIN(b->strength, 1.0f));
+	b->bezel = MAX(0.0f, MIN(b->bezel, 128.0f));
+	b->thickness = MAX(0.0f, MIN(b->thickness, 256.0f));
+	b->ior = MAX(1.0f, MIN(b->ior, 4.0f));
+	b->dispersion = MAX(0.0f, MIN(b->dispersion, 1.0f));
+	b->specular = MAX(0.0f, MIN(b->specular, 1.0f));
+	b->specular_saturation = MAX(1.0f, MIN(b->specular_saturation, 8.0f));
+	b->inner_shadow = MAX(0.0f, MIN(b->inner_shadow, 1.0f));
+	b->refraction = MAX(0.0f, MIN(b->refraction, 1.0f));
+}
+
+static void
 post_processing(void)
 {
+	blur_apply_preset();
+
 	if (!wl_list_length(&rc.keybinds)) {
 		wlr_log(WLR_INFO, "load default key bindings");
 		load_default_key_bindings();

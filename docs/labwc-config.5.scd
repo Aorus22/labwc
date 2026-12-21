@@ -1601,6 +1601,116 @@ situation.
 	Whether to apply a bilinear filter to the magnified image, or
 	just to use nearest-neighbour. Default is true - bilinear filtered.
 
+## BLUR
+
+Blur is applied behind clients which request it with the
+ext-background-effect-v1 protocol. The effect is only available when the
+renderer supports it; otherwise labwc does not advertise the protocol and
+the settings below have no effect.
+
+```
+<blur>
+  <enabled>yes</enabled>
+  <preset>liquidGlass</preset>
+</blur>
+```
+
+*<blur><enabled>* [yes|no]
+	Enable the background blur effect. When set to no, the
+	ext-background-effect-v1 global is not created at all and clients will
+	report blur as unsupported. Default is yes. Note: changing this option
+	requires a restart of the compositor; all other options in this
+	section are applied at runtime on SIGHUP.
+
+*<blur><preset>*
+	Select a set of defaults for the parameters below. An unknown preset
+	logs a warning and is treated as 'custom'. Explicitly configured
+	elements always override the preset, so their order in the file does
+	not matter. Supported values:
+	- 'liquidGlass': macOS Tahoe-like liquid glass (default)
+	- 'frosted': classic frosted glass
+	- 'custom': the default (frosted) values, overridden by explicit
+	  elements
+	- 'off': same as *<enabled>no</enabled>*
+
+*<blur><passes>*
+	Number of downscale/upscale passes. 0 disables the blur effect.
+	Default is 3 with 'liquidGlass', 2 with 'frosted'. Clamped to 0-5.
+
+*<blur><radius>*
+	Blur reach in logical pixels. Default is 28 with 'liquidGlass', 20
+	with 'frosted'. Clamped to 0-128.
+
+*<blur><noise>*
+	Amount of film grain added to the blurred backdrop. Default is 0.025
+	with 'liquidGlass', 0.015 with 'frosted'. Clamped to 0-0.2.
+
+*<blur><brightness>*
+	Brightness adjustment of the blurred backdrop. Default is 1.03 with
+	'liquidGlass', 1.0 with 'frosted'. Clamped to 0.5-1.5.
+
+*<blur><contrast>*
+	Contrast adjustment of the blurred backdrop. Default is 1.02 with
+	'liquidGlass', 1.0 with 'frosted'. Clamped to 0.5-1.5.
+
+*<blur><saturation>*
+	Saturation adjustment of the blurred backdrop. Default is 1.18 with
+	'liquidGlass', 1.05 with 'frosted'. Clamped to 0-2.
+
+*<blur><strength>*
+	Blend between the unblurred (0.0) and fully blurred (1.0) backdrop.
+	Default is 1.0. Clamped to 0-1.
+
+*<blur><tint>*
+	Tint color of the blurred backdrop as '#rrggbb'. Default is '#eaf2ff'
+	with 'liquidGlass', '#ffffff' with 'frosted'.
+
+*<blur><tintStrength>*
+	Strength of the tint color. Default is 0.07 with 'liquidGlass', 0
+	with 'frosted'. Clamped to 0-1.
+
+*<blur><cornerRadius>*
+	Radius of the rounded-rectangle mask in logical pixels. 0 follows the
+	region requested by the client. Default is 14 with 'liquidGlass', 0
+	with 'frosted'. Clamped to 0-64.
+
+*<blur><bezel>*
+	Width in logical pixels of the lens bezel: the band at the edge of the
+	glass where the backdrop is refracted. Default is 36 with 'liquidGlass',
+	20 with 'frosted'. Clamped to 0-128.
+
+*<blur><thickness>*
+	Apparent thickness of the glass in logical pixels. Larger values bend
+	the backdrop more strongly. Default is 48 with 'liquidGlass', 16 with
+	'frosted'. Clamped to 0-256.
+
+*<blur><ior>*
+	Refractive index used by the lens. Default is 2.2 with 'liquidGlass',
+	1.5 with 'frosted'. Clamped to 1-4.
+
+*<blur><dispersion>*
+	Chromatic dispersion: splits the refracted backdrop into slightly
+	different red/green/blue offsets. Default is 0.12 with 'liquidGlass',
+	0.02 with 'frosted'. Clamped to 0-1.
+
+*<blur><refraction>*
+	Master scale for the lens effect. 0 disables the lens and leaves a
+	classic blurred backdrop. Default is 1.0 with 'liquidGlass', 0 with
+	'frosted'. Clamped to 0-1.
+
+*<blur><specular>*
+	Strength of the specular highlight along the glass edge. Default is
+	0.55 with 'liquidGlass', 0.25 with 'frosted'. Clamped to 0-1.
+
+*<blur><specularSaturation>*
+	Saturation boost applied to the backdrop color used by the specular
+	highlight. Default is 2.5 with 'liquidGlass', 1.5 with 'frosted'.
+	Clamped to 1-8.
+
+*<blur><innerShadow>*
+	Darkening just inside the glass edge, which gives the glass depth.
+	Default is 0.3 with 'liquidGlass', 0.15 with 'frosted'. Clamped to 0-1.
+
 ## PRIVILEGED INTERFACES
 
 Labwc supports a small set of privileged wayland interfaces. All of these

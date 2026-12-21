@@ -3,6 +3,7 @@
 #define LABWC_WORKSPACES_H
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <wayland-util.h>
 #include <wayland-server-core.h>
 
@@ -22,6 +23,10 @@ struct workspace {
 
 void workspaces_init(void);
 void workspaces_switch_to(struct workspace *target, bool update_focus);
+bool workspaces_swipe_begin(void);
+void workspaces_swipe_update(double dx, uint32_t time_msec);
+void workspaces_swipe_end(bool cancelled, uint32_t time_msec);
+void workspaces_swipe_cancel(void);
 void workspaces_destroy(void);
 void workspaces_osd_hide(struct seat *seat);
 struct workspace *workspaces_find(struct workspace *anchor, const char *name,

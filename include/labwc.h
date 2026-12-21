@@ -13,6 +13,7 @@
 #define XCURSOR_SIZE 24
 
 struct wlr_xdg_popup;
+struct wlr_ext_background_effect_manager_v1;
 
 enum input_mode {
 	LAB_INPUT_STATE_PASSTHROUGH = 0,
@@ -209,6 +210,7 @@ struct server {
 	struct seat seat;
 	struct wlr_scene *scene;
 	struct wlr_scene_output_layout *scene_layout;
+	struct wlr_ext_background_effect_manager_v1 *background_effect;
 	bool direct_scanout_enabled;
 
 	/* cursor interactive */

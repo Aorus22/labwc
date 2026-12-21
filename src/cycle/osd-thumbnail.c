@@ -33,7 +33,8 @@ render_node(struct wlr_render_pass *pass,
 		struct wlr_scene_node *node, int x, int y)
 {
 	switch (node->type) {
-	case WLR_SCENE_NODE_TREE: {
+	case WLR_SCENE_NODE_TREE:
+	case WLR_SCENE_NODE_TRANSFORM: {
 		struct wlr_scene_tree *tree = wlr_scene_tree_from_node(node);
 		struct wlr_scene_node *child;
 		wl_list_for_each(child, &tree->children, link) {
@@ -294,6 +295,14 @@ cycle_osd_thumbnail_init(struct cycle_osd_output *osd_output)
 	struct lab_scene_rect *bg =
 		lab_scene_rect_create(osd_output->tree, &bg_opts);
 	wlr_scene_node_lower_to_bottom(&bg->tree->node);
+	/*
+	 * Glass: compositor blur behind the switcher, clipped to the panel
+	 * rectangle. The panel has no client surface, so there is no alpha
+	 * mask; the theme's osd.bg.color alpha provides the tint on top.
+	 */
+	if (rc.blur.enabled && rc.blur.passes > 0 && bg->fill) {
+		wlr_scene_rect_set_backdrop_blur(bg->fill, true);
+	}
 
 	/* center */
 	struct wlr_box output_box;

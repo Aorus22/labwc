@@ -18,6 +18,7 @@
 #include "show-desktop.h"
 #include "ssd.h"
 #include "view.h"
+#include "workspace-transition.h"
 #include "workspaces.h"
 
 #if HAVE_XWAYLAND
@@ -113,6 +114,10 @@ static void
 desktop_focus_view_internal(struct view *view, bool raise, bool allow_delay)
 {
 	assert(view);
+	if (workspace_transition_is_active()
+			&& !workspace_transition_view_interactive(view)) {
+		return;
+	}
 	/*
 	 * Guard against views with no mapped surfaces when handling
 	 * 'request_activate' and 'request_minimize'.
@@ -320,6 +325,15 @@ avoid_edge_rounding_issues(struct cursor_context *ctx)
 	}
 }
 
+static struct cursor_context
+filter_transition_workspace_view(struct cursor_context ctx)
+{
+	if (!workspace_transition_view_interactive(ctx.view)) {
+		return (struct cursor_context) { .type = LAB_NODE_ROOT };
+	}
+	return ctx;
+}
+
 /* TODO: make this less big and scary */
 struct cursor_context
 get_cursor_context(void)
@@ -371,7 +385,7 @@ get_cursor_context(void)
 					/* e.g. when cursor is on resize-indicator */
 					ret.type = LAB_NODE_NONE;
 				}
-				return ret;
+				return filter_transition_workspace_view(ret);
 			case LAB_NODE_LAYER_SURFACE:
 				ret.type = LAB_NODE_LAYER_SURFACE;
 				return ret;
@@ -426,7 +440,7 @@ get_cursor_context(void)
 					ret.type = desc->type;
 				}
 
-				return ret;
+				return filter_transition_workspace_view(ret);
 			default:
 				/* Other node types are not attached a scene node */
 				wlr_log(WLR_ERROR, "unexpected node type: %d", desc->type);

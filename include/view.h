@@ -11,6 +11,8 @@
 #include "config.h"
 #include "config/types.h"
 
+struct animation;
+
 /*
  * Default minimal window size. Clients can explicitly set smaller values via
  * e.g. xdg_toplevel::set_min_size.
@@ -269,6 +271,17 @@ struct view {
 	struct wl_listener request_maximize;
 	struct wl_listener request_fullscreen;
 	struct wl_listener set_title;
+	struct wl_listener animation_finished;
+
+	/* Currently running geometry (move/resize) animation, if any */
+	struct animation *animation;
+	/*
+	 * Currently running zoom animation (minimize / un-minimize / first
+	 * map), if any. It shares the view's scene transform node with the
+	 * geometry animation, so geometry changes must not reset the
+	 * transform while either of them is running.
+	 */
+	struct animation *zoom_animation;
 
 	struct foreign_toplevel *foreign_toplevel;
 

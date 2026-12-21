@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "input/touch.h"
 #include <wayland-util.h>
+#include <string.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
@@ -15,22 +16,45 @@
 #include "config/touch.h"
 #include "idle.h"
 #include "labwc.h"
+#include "node.h"
 #include "ssd.h"
 #include "view.h"
+#include "workspace-transition.h"
+#include "workspaces.h"
 
 /* Holds layout -> surface offsets to report motion events in relative coords */
 struct touch_point {
 	int32_t touch_id;
-	double x_offset;
-	double y_offset;
+	uint32_t x_offset;
+	uint32_t y_offset;
 	struct wlr_surface *surface;
+	char *workspace_name;
+	bool omnipresent;
 	struct wl_list link; /* seat.touch_points */
 };
 
+static bool
+touch_point_is_on_current_workspace(const struct touch_point *touch_point)
+{
+	if (touch_point->omnipresent || !touch_point->workspace_name) {
+		return true;
+	}
+	return server.workspaces.current
+		&& !strcmp(touch_point->workspace_name,
+			server.workspaces.current->name);
+}
+
 static struct wlr_surface *
 touch_get_coords(struct seat *seat, struct wlr_touch *touch, double x, double y,
-		double *x_offset, double *y_offset)
+		double *x_offset, double *y_offset, struct view **view_out,
+		bool *blocked_out)
 {
+	if (view_out) {
+		*view_out = NULL;
+	}
+	if (blocked_out) {
+		*blocked_out = false;
+	}
 	/*
 	 * Do not return a surface when mouse emulation is enforced. Not
 	 * having a surface will trigger the fallback to cursor move/button
@@ -64,6 +88,23 @@ touch_get_coords(struct seat *seat, struct wlr_touch *touch, double x, double y,
 	double sx, sy;
 	struct wlr_scene_node *node =
 		wlr_scene_node_at(&server.scene->tree.node, lx, ly, &sx, &sy);
+	for (struct wlr_scene_node *ancestor = node; ancestor;
+			ancestor = ancestor->parent ? &ancestor->parent->node : NULL) {
+		struct node_descriptor *descriptor = ancestor->data;
+		if (descriptor && (descriptor->type == LAB_NODE_VIEW
+				|| descriptor->type == LAB_NODE_XDG_POPUP)) {
+			if (view_out) {
+				*view_out = descriptor->view;
+			}
+			if (!workspace_transition_view_interactive(descriptor->view)) {
+				if (blocked_out) {
+					*blocked_out = true;
+				}
+				return NULL;
+			}
+			break;
+		}
+	}
 
 	*x_offset = lx - sx;
 	*y_offset = ly - sy;
@@ -91,6 +132,20 @@ handle_touch_motion(struct wl_listener *listener, void *data)
 	struct touch_point *touch_point;
 	wl_list_for_each(touch_point, &seat->touch_points, link) {
 		if (touch_point->touch_id == event->touch_id) {
+			if (!touch_point_is_on_current_workspace(touch_point)) {
+				if (touch_point->surface) {
+					wlr_seat_touch_notify_up(seat->wlr_seat,
+						event->time_msec, event->touch_id);
+				} else {
+					cursor_emulate_button(seat, BTN_LEFT,
+						WL_POINTER_BUTTON_STATE_RELEASED,
+						event->time_msec);
+				}
+				wl_list_remove(&touch_point->link);
+				zfree(touch_point->workspace_name);
+				zfree(touch_point);
+				return;
+			}
 			if (touch_point->surface) {
 				/* Convert coordinates: first [0, 1] => layout */
 				double lx, ly;
@@ -137,8 +192,19 @@ handle_touch_down(struct wl_listener *listener, void *data)
 	/* Compute layout => surface offset and save for this touch point */
 	struct touch_point *touch_point = znew(*touch_point);
 	double x_offset = 0.0, y_offset = 0.0;
+	struct view *view = NULL;
+	bool blocked = false;
 	touch_point->surface = touch_get_coords(seat, event->touch,
-			event->x, event->y, &x_offset, &y_offset);
+		event->x, event->y, &x_offset, &y_offset, &view, &blocked);
+	if (blocked) {
+		zfree(touch_point);
+		return;
+	}
+	if (view && view->visible_on_all_workspaces) {
+		touch_point->omnipresent = true;
+	} else if (view && view->workspace) {
+		touch_point->workspace_name = xstrdup(view->workspace->name);
+	}
 	touch_point->touch_id = event->touch_id;
 	touch_point->x_offset = x_offset;
 	touch_point->y_offset = y_offset;
@@ -163,7 +229,7 @@ handle_touch_down(struct wl_listener *listener, void *data)
 		double sx = lx - x_offset;
 		double sy = ly - y_offset;
 
-		struct view *view = view_from_wlr_surface(touch_point->surface);
+		view = view_from_wlr_surface(touch_point->surface);
 		struct mousebind *mousebind;
 		wl_list_for_each(mousebind, &rc.mousebinds, link) {
 			if (mousebind->mouse_event == MOUSE_ACTION_PRESS
@@ -210,6 +276,7 @@ handle_touch_up(struct wl_listener *listener, void *data)
 				ssd_update_hovered_button(NULL);
 			}
 			wl_list_remove(&touch_point->link);
+			zfree(touch_point->workspace_name);
 			zfree(touch_point);
 			break;
 		}
@@ -228,6 +295,12 @@ touch_init(struct seat *seat)
 void
 touch_finish(struct seat *seat)
 {
+	struct touch_point *touch_point, *tmp;
+	wl_list_for_each_safe(touch_point, tmp, &seat->touch_points, link) {
+		wl_list_remove(&touch_point->link);
+		zfree(touch_point->workspace_name);
+		zfree(touch_point);
+	}
 	wl_list_remove(&seat->touch_down.link);
 	wl_list_remove(&seat->touch_up.link);
 	wl_list_remove(&seat->touch_motion.link);
