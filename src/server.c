@@ -27,6 +27,8 @@
 #include <wlr/types/wlr_linux_drm_syncobj_v1.h>
 #include <wlr/types/wlr_output_power_management_v1.h>
 #include <wlr/types/wlr_pointer_constraints_v1.h>
+#include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_pointer_warp_v1.h>
 #include <wlr/types/wlr_presentation_time.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_relative_pointer_v1.h>
@@ -305,6 +307,7 @@ allow_for_sandbox(const struct wlr_security_context_v1_state *security_state,
 		"zxdg_exporter_v2",
 		"zwp_idle_inhibit_manager_v1",
 		"zwp_pointer_constraints_v1",
+		"wp_pointer_warp_v1",
 		"zxdg_output_manager_v1",
 	};
 
@@ -403,6 +406,23 @@ get_headless_backend(struct wlr_backend *backend, void *data)
 		struct wlr_backend **headless = data;
 		*headless = backend;
 	}
+}
+
+static void
+handle_pointer_warp(struct wl_listener *listener, void *data)
+{
+	struct wlr_pointer_warp_v1_event_warp *event = data;
+	struct view *view = server.active_view;
+	if (!view || !event || !event->surface) {
+		return;
+	}
+	if (server.seat.wlr_seat->pointer_state.focused_surface != event->surface) {
+		return;
+	}
+	wlr_cursor_warp(server.seat.cursor, NULL,
+		view->current.x + event->x,
+		view->current.y + event->y);
+	wlr_seat_pointer_warp(server.seat.wlr_seat, event->x, event->y);
 }
 
 static void
@@ -830,6 +850,11 @@ server_init(void)
 	wl_signal_add(&server.constraints->events.new_constraint,
 		&server.new_constraint);
 
+	server.pointer_warp = wlr_pointer_warp_v1_create(server.wl_display, 1);
+	server.pointer_warp_request.notify = handle_pointer_warp;
+	wl_signal_add(&server.pointer_warp->events.warp,
+		&server.pointer_warp_request);
+
 	server.foreign_toplevel_manager =
 		wlr_foreign_toplevel_manager_v1_create(server.wl_display);
 
@@ -1027,6 +1052,7 @@ server_finish(void)
 	kde_server_decoration_finish();
 	xdg_server_decoration_finish();
 	wl_list_remove(&server.new_constraint.link);
+	wl_list_remove(&server.pointer_warp_request.link);
 	wl_list_remove(&server.output_power_manager_set_mode.link);
 	wl_list_remove(&server.tearing_new_object.link);
 	if (server.drm_lease_request.notify) {

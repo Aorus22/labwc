@@ -306,6 +306,9 @@ struct server {
 	struct wlr_pointer_constraints_v1 *constraints;
 	struct wl_listener new_constraint;
 
+	struct wlr_pointer_warp_v1 *pointer_warp;
+	struct wl_listener pointer_warp_request;
+
 	struct wlr_tearing_control_manager_v1 *tearing_control;
 	struct wl_listener tearing_new_object;
 
