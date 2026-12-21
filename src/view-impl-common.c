@@ -5,6 +5,7 @@
 #include "coupled-resize.h"
 #include "foreign-toplevel/foreign.h"
 #include "labwc.h"
+#include "lock-snap.h"
 #include "view.h"
 #include "window-rules.h"
 
@@ -23,6 +24,7 @@ view_impl_map(struct view *view)
 
 	if (!view->been_mapped) {
 		window_rules_apply(view, LAB_WINDOW_RULE_EVENT_ON_FIRST_MAP);
+		lock_snap_on_first_map(view);
 		view->zoom_animation =
 			zoom_animation_start(view, 0.3, animation_curve_overshoot_in);
 	}

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 #include <assert.h>
+#include <limits.h>
 #include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_scene.h>
@@ -734,14 +738,29 @@ handle_request_fullscreen(struct wl_listener *listener, void *data)
 static void
 handle_request_show_window_menu(struct wl_listener *listener, void *data)
 {
-	(void)listener;
 	(void)data;
+	struct xdg_toplevel_view *xdg_toplevel_view = wl_container_of(
+		listener, xdg_toplevel_view, request_show_window_menu);
+	struct view *view = &xdg_toplevel_view->base;
+	if (view != server.active_view) {
+		desktop_focus_view(view, /*raise*/ true);
+	}
 
 	/* CSD clients request a window menu through xdg-shell; unlike SSD,
 	 * this request does not go through the rc.xml Title mouse context.
 	 * Route it through the same DMS helper so its IPC and native-menu
 	 * fallback are used consistently. */
-	spawn_async_no_shell("/home/aorus/.local/bin/aorus-labwc-windowmenu");
+	const char *home = getenv("HOME");
+	if (home && *home) {
+		char path[PATH_MAX];
+		int n = snprintf(path, sizeof(path),
+			"%s/.local/bin/aorus-labwc-windowmenu", home);
+		if (n > 0 && (size_t)n < sizeof(path) && access(path, X_OK) == 0) {
+			spawn_async_no_shell(path);
+			return;
+		}
+	}
+	spawn_async_no_shell("aorus-labwc-windowmenu");
 }
 
 static void

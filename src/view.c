@@ -27,6 +27,7 @@
 #include "foreign-toplevel/foreign.h"
 #include "input/keyboard.h"
 #include "labwc.h"
+#include "lock-snap.h"
 #include "menu/menu.h"
 #include "output.h"
 #include "placement.h"
@@ -894,6 +895,7 @@ _minimize(struct view *view, bool minimized, bool *need_refocus)
 			view_update_visibility(view);
 		}
 	} else {
+		lock_snap_on_unminimize(view);
 		view_update_visibility(view);
 		view->zoom_animation =
 			minimize_animation_start(view, false);
@@ -1563,6 +1565,7 @@ void
 view_set_untiled(struct view *view)
 {
 	assert(view);
+	lock_snap_on_untile(view);
 	view->tiled = LAB_EDGE_NONE;
 	view->tiled_region = NULL;
 	zfree(view->tiled_region_evacuate);
@@ -1590,6 +1593,13 @@ view_maximize(struct view *view, enum view_axis axis)
 	}
 
 	struct wlr_box animation_from = view_capture_geometry(view);
+
+	if (axis != VIEW_AXIS_NONE && lock_snap_intercept_maximize(view)) {
+		if (view->been_mapped && !wlr_box_empty(&view->current)) {
+			view_animate_geometry(view, &animation_from);
+		}
+		return;
+	}
 
 	bool store_natural_geometry = !in_interactive_move(view);
 	view_set_shade(view, false);
@@ -1759,9 +1769,11 @@ view_move_to_workspace(struct view *view, struct workspace *workspace)
 	assert(view);
 	assert(workspace);
 	if (view->workspace != workspace) {
+		struct workspace *old_workspace = view->workspace;
 		view->workspace = workspace;
 		wlr_scene_node_reparent(&view->scene_tree->node,
 			workspace->view_trees[view->layer]);
+		lock_snap_on_workspace_change(view, old_workspace);
 	}
 }
 
@@ -2725,6 +2737,7 @@ view_destroy(struct view *view)
 
 	wl_signal_emit_mutable(&view->events.destroy, NULL);
 	snap_constraints_invalidate(view);
+	lock_snap_on_view_destroy(view);
 
 	if (view->mappable.connected) {
 		mappable_disconnect(&view->mappable);

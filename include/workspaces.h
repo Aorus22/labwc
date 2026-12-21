@@ -6,9 +6,11 @@
 #include <stdint.h>
 #include <wayland-util.h>
 #include <wayland-server-core.h>
+#include "common/edge.h"
 
 struct seat;
 struct server;
+struct view;
 struct wlr_scene_tree;
 
 struct workspace {
@@ -19,6 +21,9 @@ struct workspace {
 	struct wlr_scene_tree *view_trees[3];
 
 	struct wlr_ext_workspace_handle_v1 *ext_workspace;
+
+	struct view *locked_snap_view;
+	enum lab_edge locked_snap_edge;
 };
 
 void workspaces_init(void);

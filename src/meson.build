@@ -12,6 +12,7 @@ labwc_sources = files(
   'idle.c',
   'interactive.c',
   'layers.c',
+  'lock-snap.c',
   'magnifier.c',
   'main.c',
   'node.c',
