@@ -720,6 +720,8 @@ handle_new_output(struct wl_listener *listener, void *data)
 		output->layer_tree[i] =
 			lab_wlr_scene_tree_create(&server.scene->tree);
 	}
+	/* [mica] the background layer is the wallpaper blur source */
+	wlr_scene_tree_set_blur_source(output->layer_tree[0], true);
 	output->layer_popup_tree = lab_wlr_scene_tree_create(&server.scene->tree);
 	output->cycle_osd_tree = lab_wlr_scene_tree_create(&server.scene->tree);
 	output->session_lock_tree = lab_wlr_scene_tree_create(&server.scene->tree);

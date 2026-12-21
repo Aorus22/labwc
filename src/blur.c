@@ -59,6 +59,8 @@ blur_options_from_config(void)
 				rc.blur.inner_shadow)),
 		},
 		.refraction = rc.blur.refraction,
+		.source = rc.blur.source == 1 ? WLR_SCENE_BLUR_SOURCE_WALLPAPER
+			: WLR_SCENE_BLUR_SOURCE_BACKDROP,
 	};
 	memcpy(options.tint, rc.blur.tint, sizeof(options.tint));
 
@@ -290,6 +292,8 @@ blur_apply_query(const char *query)
 		} else if (!strcmp(key, "edgeHighlights")) {
 			rc.blur.edge_highlights = !strcmp(value, "yes")
 				|| !strcmp(value, "true") || !strcmp(value, "1");
+		} else if (!strcmp(key, "source")) {
+			rc.blur.source = !strcmp(value, "wallpaper") ? 1 : 0;
 		} else if (!strcmp(key, "refraction")) {
 			rc.blur.refraction = clamp_float(atof(value), 0.0f, 1.0f);
 		} else {

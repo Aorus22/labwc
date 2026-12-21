@@ -116,6 +116,8 @@ struct blur_config {
 	/* Legacy scalar inner shadow, parsed but unused. */
 	float inner_shadow;
 	float refraction;
+	/* [mica] 0 = live backdrop (default), 1 = cached wallpaper blur */
+	int source;
 
 	bool enabled_set;
 	bool passes_set;

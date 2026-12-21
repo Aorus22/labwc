@@ -1661,6 +1661,8 @@ entry(xmlNode *node, char *nodename, char *content)
 		rc.blur.enabled_set = true;
 	} else if (!strcasecmp(nodename, "preset.blur")) {
 		snprintf(rc.blur.preset, sizeof(rc.blur.preset), "%s", content);
+	} else if (!strcasecmp(nodename, "source.blur")) {
+		rc.blur.source = !strcasecmp(content, "wallpaper") ? 1 : 0;
 	} else if (!strcasecmp(nodename, "edgeHighlights.blur")) {
 		set_bool(content, &rc.blur.edge_highlights);
 	} else if (!strcasecmp(nodename, "blurLayer.blur")) {
@@ -1983,6 +1985,7 @@ rcxml_init(void)
 	rc.blur.inner_shadow_color[3] = 1.0f;
 	rc.blur.inner_shadow = 0.3f;
 	rc.blur.refraction = 1.0f;
+	rc.blur.source = 0;
 
 	rc.blur.enabled_set = false;
 	rc.blur.passes_set = false;
