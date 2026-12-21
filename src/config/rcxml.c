@@ -414,6 +414,8 @@ fill_window_rule(xmlNode *node)
 		/* Properties */
 		} else if (!strcasecmp(key, "serverDecoration")) {
 			set_property(content, &window_rule->server_decoration);
+		} else if (!strcasecmp(key, "letterbox")) {
+			set_property(content, &window_rule->letterbox);
 		} else if (!strcasecmp(key, "iconPriority")) {
 			if (!strcasecmp(content, "client")) {
 				window_rule->icon_prefer_client = LAB_PROP_TRUE;

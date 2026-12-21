@@ -571,6 +571,7 @@ view_moved(struct view *view)
 	}
 	view_update_outputs(view);
 	ssd_update_geometry(view->ssd);
+	view_update_letterbox(view);
 	cursor_update_focus();
 	if (rc.resize_indicator && server.grabbed_view == view) {
 		resize_indicator_update(view);
@@ -829,6 +830,12 @@ view_animate_geometry(struct view *view, const struct wlr_box *from)
 		.width = view->pending.width,
 		.height = view->pending.height,
 	};
+	if (view_is_letterboxed(view)) {
+		struct wlr_box captured_to = view_capture_geometry(view);
+		if (!wlr_box_empty(&captured_to)) {
+			to = captured_to;
+		}
+	}
 	if (to.width < 1 || to.height < 1 || wlr_box_equal(from, &to)) {
 		return;
 	}
@@ -2603,6 +2610,7 @@ view_set_shade(struct view *view, bool shaded)
 		wlr_scene_node_set_enabled(&view->content_tree->node,
 			!view->shaded);
 	}
+	view_update_letterbox(view);
 }
 
 void

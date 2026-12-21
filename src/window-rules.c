@@ -86,6 +86,10 @@ window_rules_get_property(struct view *view, const char *property)
 					&& !strcasecmp(property, "serverDecoration")) {
 				return rule->server_decoration;
 			}
+			if (rule->letterbox
+					&& !strcasecmp(property, "letterbox")) {
+				return rule->letterbox;
+			}
 			if (rule->skip_taskbar
 					&& !strcasecmp(property, "skipTaskbar")) {
 				return rule->skip_taskbar;

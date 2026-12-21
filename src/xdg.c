@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 #include <assert.h>
+#include <math.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_scene.h>
@@ -70,6 +71,10 @@ static struct view_size_hints
 xdg_toplevel_view_get_size_hints(struct view *view)
 {
 	assert(view);
+
+	if (view_is_letterboxed(view)) {
+		return (struct view_size_hints){0};
+	}
 
 	struct wlr_xdg_toplevel *toplevel = xdg_toplevel_from_view(view);
 	struct wlr_xdg_toplevel_state *state = &toplevel->current;
@@ -163,6 +168,103 @@ disable_fullscreen_bg(struct view *view)
 	}
 }
 
+bool
+view_is_letterboxed(struct view *view)
+{
+	return view && view->type == LAB_XDG_SHELL_VIEW
+		&& window_rules_get_property(view, "letterbox") == LAB_PROP_TRUE;
+}
+
+bool
+view_has_letterbox_bg_node(struct view *view, struct wlr_scene_node *node)
+{
+	if (!view || view->type != LAB_XDG_SHELL_VIEW || !node) {
+		return false;
+	}
+	struct xdg_toplevel_view *xdg_view = xdg_toplevel_view_from_view(view);
+	return xdg_view->letterbox_bg && node == &xdg_view->letterbox_bg->node;
+}
+
+void
+view_update_letterbox(struct view *view)
+{
+	if (!view || view->type != LAB_XDG_SHELL_VIEW || !view->scene_tree) {
+		return;
+	}
+	struct xdg_toplevel_view *xdg_view = xdg_toplevel_view_from_view(view);
+	bool active = view_is_letterboxed(view);
+
+	if (!active) {
+		if (xdg_view->letterbox_bg) {
+			wlr_scene_node_set_enabled(&xdg_view->letterbox_bg->node, false);
+		}
+		if (xdg_view->letterbox_transform) {
+			if (view->content_tree
+					&& view->content_tree->node.parent != view->scene_tree) {
+				wlr_scene_node_reparent(&view->content_tree->node,
+					view->scene_tree);
+			}
+			struct wlr_box empty = {0};
+			wlr_scene_transform_set_dst_box(xdg_view->letterbox_transform, &empty);
+			wlr_scene_node_set_enabled(
+				&xdg_view->letterbox_transform->tree.node, false);
+		}
+		return;
+	}
+
+	if (!xdg_view->letterbox_bg) {
+		const float black[4] = {0, 0, 0, 1};
+		xdg_view->letterbox_bg =
+			lab_wlr_scene_rect_create(view->scene_tree, 0, 0, black);
+	}
+	if (!xdg_view->letterbox_transform) {
+		xdg_view->letterbox_transform =
+			lab_wlr_scene_transform_create(view->scene_tree);
+	}
+
+	if (view->content_tree
+			&& view->content_tree->node.parent != &xdg_view->letterbox_transform->tree) {
+		wlr_scene_node_reparent(&view->content_tree->node,
+			&xdg_view->letterbox_transform->tree);
+	}
+
+	wlr_scene_node_place_below(&xdg_view->letterbox_bg->node,
+		&xdg_view->letterbox_transform->tree.node);
+
+	int win_w = view->current.width;
+	int win_h = view->current.height;
+	int src_w = xdg_view->letterbox_src_width;
+	int src_h = xdg_view->letterbox_src_height;
+
+	if (view->shaded || win_w <= 0 || win_h <= 0 || src_w <= 0 || src_h <= 0) {
+		wlr_scene_node_set_enabled(&xdg_view->letterbox_bg->node, false);
+		if (view->shaded) {
+			wlr_scene_node_set_enabled(
+				&xdg_view->letterbox_transform->tree.node, false);
+		}
+		return;
+	}
+
+	double scale = fmin((double)win_w / src_w, (double)win_h / src_h);
+	int dst_w = MAX(1, (int)lround(src_w * scale));
+	int dst_h = MAX(1, (int)lround(src_h * scale));
+	int dst_x = (win_w - dst_w) / 2;
+	int dst_y = (win_h - dst_h) / 2;
+
+	wlr_scene_node_set_position(&xdg_view->letterbox_bg->node, 0, 0);
+	wlr_scene_rect_set_size(xdg_view->letterbox_bg, win_w, win_h);
+	wlr_scene_node_set_enabled(&xdg_view->letterbox_bg->node, true);
+
+	struct wlr_box dst = {
+		.x = dst_x,
+		.y = dst_y,
+		.width = dst_w,
+		.height = dst_h,
+	};
+	wlr_scene_transform_set_dst_box(xdg_view->letterbox_transform, &dst);
+	wlr_scene_node_set_enabled(&xdg_view->letterbox_transform->tree.node, true);
+}
+
 /*
  * Centers any fullscreen view smaller than the full output size.
  * This should be called immediately before view_moved().
@@ -170,7 +272,8 @@ disable_fullscreen_bg(struct view *view)
 static void
 center_fullscreen_if_needed(struct view *view)
 {
-	if (!view->fullscreen || !output_is_usable(view->output)) {
+	if (!view->fullscreen || !output_is_usable(view->output)
+			|| view_is_letterboxed(view)) {
 		disable_fullscreen_bg(view);
 		return;
 	}
@@ -317,6 +420,55 @@ handle_commit(struct wl_listener *listener, void *data)
 		}
 		wlr_scene_subsurface_tree_set_clip(
 			&xdg_toplevel_view->capture_tree->node, &capture_clip);
+	}
+
+	if (view_is_letterboxed(view)) {
+		if (wlr_box_empty(&size) && view->surface) {
+			size.width = view->surface->current.width;
+			size.height = view->surface->current.height;
+		}
+		bool src_changed =
+			xdg_toplevel_view->letterbox_src_width != size.width
+			|| xdg_toplevel_view->letterbox_src_height != size.height;
+		if (!wlr_box_empty(&size)) {
+			xdg_toplevel_view->letterbox_src_width = size.width;
+			xdg_toplevel_view->letterbox_src_height = size.height;
+		}
+		if (view->content_tree) {
+			wlr_scene_node_set_position(&view->content_tree->node,
+				-size.x, -size.y);
+		}
+		uint32_t serial = view->pending_configure_serial;
+		if (serial > 0 && serial == xdg_surface->current.configure_serial) {
+			assert(view->pending_configure_timeout);
+			wl_event_source_remove(view->pending_configure_timeout);
+			view->pending_configure_serial = 0;
+			view->pending_configure_timeout = NULL;
+		}
+		if ((view->natural_geometry.width <= 16
+				|| view->natural_geometry.height <= 16)
+				&& size.width > 16 && size.height > 16) {
+			view->natural_geometry.width = size.width;
+			view->natural_geometry.height = size.height;
+		}
+		if ((view->current.width <= 16 || view->current.height <= 16)
+				&& size.width > 16 && size.height > 16
+				&& view_is_floating(view)) {
+			view->pending.width = size.width;
+			view->pending.height = size.height;
+			set_initial_position(view);
+			view_impl_apply_geometry(view, view->pending.width,
+				view->pending.height);
+			view_moved(view);
+		} else if (wlr_box_empty(&view->current)
+				&& !wlr_box_empty(&view->pending)) {
+			view_impl_apply_geometry(view, view->pending.width,
+				view->pending.height);
+			view_moved(view);
+		} else if (src_changed) {
+			view_update_letterbox(view);
+		}
+		return;
 	}
 
 	struct wlr_box *current = &view->current;
@@ -627,6 +779,7 @@ handle_set_app_id(struct wl_listener *listener, void *data)
 	struct wlr_xdg_toplevel *toplevel = xdg_toplevel_from_view(view);
 
 	view_set_app_id(view, toplevel->app_id);
+	view_update_letterbox(view);
 }
 
 static void
@@ -635,6 +788,27 @@ xdg_toplevel_view_configure(struct view *view, struct wlr_box geo)
 	uint32_t serial = 0;
 
 	struct wlr_xdg_toplevel *toplevel = xdg_toplevel_from_view(view);
+
+	if (view_is_letterboxed(view)) {
+		struct xdg_toplevel_view *xdg_view =
+			xdg_toplevel_view_from_view(view);
+		if (geo.width <= 0 && xdg_view->letterbox_src_width > 0) {
+			geo.width = xdg_view->letterbox_src_width;
+		}
+		if (geo.height <= 0 && xdg_view->letterbox_src_height > 0) {
+			geo.height = xdg_view->letterbox_src_height;
+		}
+		view->pending = geo;
+		if (geo.width > 0 && geo.height > 0) {
+			view_impl_apply_geometry(view, geo.width, geo.height);
+		} else {
+			view->current.x = geo.x;
+			view->current.y = geo.y;
+		}
+		center_fullscreen_if_needed(view);
+		view_moved(view);
+		return;
+	}
 
 	/*
 	 * We do not need to send a configure request unless the size changed
@@ -705,6 +879,9 @@ xdg_toplevel_view_close(struct view *view)
 static void
 xdg_toplevel_view_maximize(struct view *view, enum view_axis maximized)
 {
+	if (view_is_letterboxed(view)) {
+		return;
+	}
 	if (!xdg_toplevel_from_view(view)->base->initialized) {
 		wlr_log(WLR_DEBUG, "Prevented maximize notification for a non-intialized view");
 		return;
@@ -793,6 +970,12 @@ xdg_toplevel_view_set_activated(struct view *view, bool activated)
 static void
 xdg_toplevel_view_set_fullscreen(struct view *view, bool fullscreen)
 {
+	if (view_is_letterboxed(view)) {
+		if (!fullscreen) {
+			disable_fullscreen_bg(view);
+		}
+		return;
+	}
 	if (!xdg_toplevel_from_view(view)->base->initialized) {
 		wlr_log(WLR_DEBUG, "Prevented fullscreening a non-intialized view");
 		return;

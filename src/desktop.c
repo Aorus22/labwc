@@ -379,7 +379,7 @@ get_cursor_context(void)
 			case LAB_NODE_VIEW:
 			case LAB_NODE_XDG_POPUP:
 				ret.view = desc->view;
-				if (ret.surface) {
+				if (ret.surface || view_has_letterbox_bg_node(ret.view, node)) {
 					ret.type = LAB_NODE_CLIENT;
 				} else {
 					/* e.g. when cursor is on resize-indicator */

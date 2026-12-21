@@ -335,6 +335,12 @@ struct xdg_toplevel_view {
 	/* Optional black background fill behind fullscreen view */
 	struct wlr_scene_rect *fullscreen_bg;
 
+	/* Optional letterbox scaling for fixed-resolution views (e.g. Waydroid) */
+	struct wlr_scene_rect *letterbox_bg;
+	struct wlr_scene_transform *letterbox_transform;
+	int letterbox_src_width;
+	int letterbox_src_height;
+
 	/* Clipped capture subtree in root_view->capture.scene */
 	struct wlr_scene_tree *capture_tree;
 	struct wl_listener capture_tree_destroy;
@@ -652,7 +658,11 @@ enum view_axis view_axis_parse(const char *direction);
 enum lab_placement_policy view_placement_parse(const char *policy);
 
 /* xdg.c */
+struct wlr_scene_node;
 struct wlr_xdg_surface *xdg_surface_from_view(struct view *view);
+bool view_is_letterboxed(struct view *view);
+bool view_has_letterbox_bg_node(struct view *view, struct wlr_scene_node *node);
+void view_update_letterbox(struct view *view);
 
 bool view_matches_criteria(struct view *view, enum lab_view_criteria criteria);
 
