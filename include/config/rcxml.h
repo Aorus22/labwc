@@ -77,6 +77,10 @@ struct workspace_config {
  * in rc.xml, making the order of elements irrelevant.
  */
 struct blur_config {
+	/* [force-transparency] */
+	bool force_transparency;
+	float force_opacity;
+	bool skip_maximized;
 	bool enabled;
 	char preset[32];
 	/* Opt-in specular/inner-shadow rim drawn by the compositor. */

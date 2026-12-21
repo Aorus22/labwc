@@ -16,6 +16,10 @@ static struct wlr_scene_blur_options
 blur_options_from_config(void)
 {
 	struct wlr_scene_blur_options options = {
+		/* [force-transparency] */
+		.force_transparency = rc.blur.force_transparency,
+		.force_opacity = rc.blur.force_opacity > 0.0f ? rc.blur.force_opacity : 0.88f,
+		.skip_maximized = rc.blur.skip_maximized,
 		/*
 		 * <radius>0</radius> from the settings sliders means "auto": a
 		 * zero radius makes the two kawase taps collapse onto the same
@@ -94,6 +98,15 @@ void
 blur_init(void)
 {
 	if (!rc.blur.enabled) {
+		/* [force-transparency] apply even when blur itself is disabled */
+		if (rc.blur.force_transparency) {
+			struct wlr_scene_blur_options ft_opts = {
+				.force_transparency = rc.blur.force_transparency,
+				.force_opacity = rc.blur.force_opacity > 0.0f ? rc.blur.force_opacity : 0.88f,
+				.skip_maximized = rc.blur.skip_maximized,
+			};
+			wlr_scene_set_blur_options(server.scene, &ft_opts);
+		}
 		return;
 	}
 
@@ -123,21 +136,14 @@ blur_init(void)
 void
 blur_reconfigure(void)
 {
-	if (!server.background_effect) {
-		/*
-		 * The global is only created at startup. Enabling blur at
-		 * runtime therefore requires a compositor restart.
-		 */
-		return;
-	}
-
-	/*
-	 * Note: a runtime <enabled>no</enabled> cannot remove the already
-	 * advertised global, but it does disable the visual effect.
-	 */
+	/* [force-transparency] apply even when background_effect or blur is disabled */
 	struct wlr_scene_blur_options options = { 0 };
-	if (rc.blur.enabled) {
+	if (rc.blur.enabled && server.background_effect) {
 		options = blur_options_from_config();
+	} else {
+		options.force_transparency = rc.blur.force_transparency;
+		options.force_opacity = rc.blur.force_opacity > 0.0f ? rc.blur.force_opacity : 0.88f;
+		options.skip_maximized = rc.blur.skip_maximized;
 	}
 	wlr_scene_set_blur_options(server.scene, &options);
 	blur_damage_all_outputs();
@@ -268,6 +274,15 @@ blur_apply_query(const char *query)
 					rc.blur.inner_shadow_color)) {
 				continue;
 			}
+		/* [force-transparency] */
+		} else if (!strcmp(key, "forceTransparency")) {
+			rc.blur.force_transparency = !strcmp(value, "yes")
+				|| !strcmp(value, "true") || !strcmp(value, "1");
+		} else if (!strcmp(key, "forceOpacity")) {
+			rc.blur.force_opacity = clamp_float(atof(value), 0.30f, 1.0f);
+		} else if (!strcmp(key, "skipMaximized")) {
+			rc.blur.skip_maximized = !strcmp(value, "yes")
+				|| !strcmp(value, "true") || !strcmp(value, "1");
 		} else if (!strcmp(key, "tint")) {
 			if (!parse_query_color(value, rc.blur.tint)) {
 				continue;

@@ -1654,6 +1654,13 @@ entry(xmlNode *node, char *nodename, char *content)
 				sizeof(rc.blur.apps[0]), "%s", content);
 			rc.blur.apps_len++;
 		}
+	/* [force-transparency] */
+	} else if (!strcasecmp(nodename, "forceTransparency.blur")) {
+		set_bool(content, &rc.blur.force_transparency);
+	} else if (!strcasecmp(nodename, "forceOpacity.blur")) {
+		set_float(content, &rc.blur.force_opacity);
+	} else if (!strcasecmp(nodename, "skipMaximized.blur")) {
+		set_bool(content, &rc.blur.skip_maximized);
 	} else if (!strcasecmp(nodename, "passes.blur")) {
 		rc.blur.passes = atoi(content);
 		rc.blur.passes_set = true;
@@ -1914,6 +1921,10 @@ rcxml_init(void)
 	rc.mag_increment = 0.2;
 	rc.mag_filter = true;
 
+	/* [force-transparency] */
+	rc.blur.force_transparency = false;
+	rc.blur.force_opacity = 0.88f;
+	rc.blur.skip_maximized = false;
 	rc.blur.enabled = true;
 	snprintf(rc.blur.preset, sizeof(rc.blur.preset), "%s", "liquidGlass");
 	/* See <edgeHighlights> in rc.xml. */
