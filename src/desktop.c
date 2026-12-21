@@ -10,6 +10,7 @@
 #include <wlr/types/wlr_xdg_shell.h>
 #include "common/scene-helpers.h"
 #include "config/rcxml.h"
+#include "coupled-resize.h"
 #include "dnd.h"
 #include "labwc.h"
 #include "layers.h"
@@ -358,6 +359,9 @@ get_cursor_context(void)
 	}
 
 	if (!node) {
+		if (coupled_resize_gap_context(cursor->x, cursor->y, &ret)) {
+			return ret;
+		}
 		ret.type = LAB_NODE_ROOT;
 		return ret;
 	}

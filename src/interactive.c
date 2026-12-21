@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <wlr/types/wlr_cursor.h>
 #include "config/rcxml.h"
+#include "coupled-resize.h"
 #include "edges.h"
 #include "input/keyboard.h"
 #include "labwc.h"
@@ -141,6 +142,9 @@ interactive_begin(struct view *view, enum input_mode mode, enum lab_edge edges)
 			server.resize_edges = edges;
 		}
 
+		bool keep_tiled = false;
+		coupled_resize_begin(view, server.resize_edges, &keep_tiled);
+
 		/*
 		 * If tiled or maximized, reset tiled state and un-maximize
 		 * the axes that are being resized, but keep the same
@@ -154,7 +158,9 @@ interactive_begin(struct view *view, enum input_mode mode, enum lab_edge edges)
 			maximized &= ~VIEW_AXIS_VERTICAL;
 		}
 		view_set_maximized(view, maximized);
-		view_set_untiled(view);
+		if (!keep_tiled) {
+			view_set_untiled(view);
+		}
 		cursor_shape = cursor_get_from_edge(server.resize_edges);
 		break;
 	}
@@ -348,6 +354,7 @@ interactive_cancel(struct view *view)
 		return;
 	}
 
+	coupled_resize_end();
 	server.grabbed_view = NULL;
 
 	/*

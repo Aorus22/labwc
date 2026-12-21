@@ -2,6 +2,7 @@
 /* view-impl-common.c: common code for shell view->impl functions */
 #include "view-impl-common.h"
 #include "animation.h"
+#include "coupled-resize.h"
 #include "foreign-toplevel/foreign.h"
 #include "labwc.h"
 #include "view.h"
@@ -77,9 +78,13 @@ view_impl_unmap(struct view *view)
 static bool
 resizing_edge(struct view *view, enum lab_edge edge)
 {
-	return server.input_mode == LAB_INPUT_STATE_RESIZE
-		&& server.grabbed_view == view
-		&& (server.resize_edges & edge);
+	if (server.input_mode != LAB_INPUT_STATE_RESIZE) {
+		return false;
+	}
+	if (server.grabbed_view == view && (server.resize_edges & edge)) {
+		return true;
+	}
+	return coupled_resize_view_edge(view, edge);
 }
 
 void

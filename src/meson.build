@@ -4,6 +4,7 @@ labwc_sources = files(
   'animation.c',
   'blur.c',
   'buffer.c',
+  'coupled-resize.c',
   'debug.c',
   'desktop.c',
   'dnd.c',

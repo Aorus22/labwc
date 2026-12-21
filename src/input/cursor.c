@@ -21,6 +21,7 @@
 #include "common/mem.h"
 #include "config/mousebind.h"
 #include "config/rcxml.h"
+#include "coupled-resize.h"
 #include "cycle.h"
 #include "dnd.h"
 #include "idle.h"
@@ -335,6 +336,11 @@ process_cursor_resize(uint32_t time)
 
 	double dx = server.seat.cursor->x - server.grab_x;
 	double dy = server.seat.cursor->y - server.grab_y;
+
+	if (coupled_resize_active()) {
+		coupled_resize_process(dx, dy);
+		return;
+	}
 
 	struct view *view = server.grabbed_view;
 	struct wlr_box new_view_geo = view->current;
@@ -1288,6 +1294,7 @@ cursor_finish_button_release(struct seat *seat, uint32_t button)
 
 	if (server.input_mode == LAB_INPUT_STATE_MOVE
 			|| server.input_mode == LAB_INPUT_STATE_RESIZE) {
+		coupled_resize_finish_outlines();
 		if (resize_outlines_enabled(server.grabbed_view)) {
 			resize_outlines_finish(server.grabbed_view);
 		}
