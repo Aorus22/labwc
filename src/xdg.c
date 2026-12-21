@@ -71,6 +71,16 @@ xdg_toplevel_view_get_parent(struct view *view)
 	return toplevel->parent ? toplevel->parent->base->data : NULL;
 }
 
+/*
+ * A client minimum size can be overridden unless the dimension is fixed
+ * (min == max, e.g. modal dialogs), in which case shrinking makes no sense.
+ */
+static bool
+xdg_min_is_ignorable(int min, int max)
+{
+	return min > 0 && !(max > 0 && max == min);
+}
+
 static struct view_size_hints
 xdg_toplevel_view_get_size_hints(struct view *view)
 {
@@ -83,10 +93,19 @@ xdg_toplevel_view_get_size_hints(struct view *view)
 	struct wlr_xdg_toplevel *toplevel = xdg_toplevel_from_view(view);
 	struct wlr_xdg_toplevel_state *state = &toplevel->current;
 
-	return (struct view_size_hints){
+	struct view_size_hints hints = {
 		.min_width = state->min_width,
 		.min_height = state->min_height,
 	};
+	if (rc.ignore_min_size) {
+		if (xdg_min_is_ignorable(state->min_width, state->max_width)) {
+			hints.min_width = 0;
+		}
+		if (xdg_min_is_ignorable(state->min_height, state->max_height)) {
+			hints.min_height = 0;
+		}
+	}
+	return hints;
 }
 
 static bool
@@ -200,6 +219,10 @@ update_waydroid_content_clip(struct view *view)
 	if (view_is_waydroid(view) && !view_is_letterboxed(view)
 			&& xdg_surface && !wlr_box_empty(&xdg_surface->geometry)) {
 		clip = xdg_surface->geometry;
+	}
+	struct xdg_toplevel_view *xdg_view = xdg_toplevel_view_from_view(view);
+	if (!view_is_letterboxed(view) && !wlr_box_empty(&xdg_view->force_clip)) {
+		clip = xdg_view->force_clip;
 	}
 	wlr_scene_subsurface_tree_set_clip(&view->content_tree->node, &clip);
 }
@@ -431,9 +454,41 @@ handle_commit(struct wl_listener *listener, void *data)
 
 	struct xdg_toplevel_view *xdg_toplevel_view =
 		xdg_toplevel_view_from_view(view);
+
+	/*
+	 * ignoreMinSize: the compositor asked for a size below the client's
+	 * declared minimum and the client answered with (at least) its
+	 * minimum anyway. Keep the compositor's size authoritative and clip
+	 * the overflowing content, so the window really is that small.
+	 */
+	memset(&xdg_toplevel_view->force_clip, 0,
+		sizeof(xdg_toplevel_view->force_clip));
+	if (rc.ignore_min_size && !view_is_letterboxed(view)
+			&& !wlr_box_empty(&view->pending) && !wlr_box_empty(&size)) {
+		struct wlr_xdg_toplevel_state *st = &toplevel->current;
+		bool forced = false;
+		if (size.width > view->pending.width
+				&& xdg_min_is_ignorable(st->min_width, st->max_width)
+				&& st->min_width > view->pending.width) {
+			size.width = view->pending.width;
+			forced = true;
+		}
+		if (size.height > view->pending.height
+				&& xdg_min_is_ignorable(st->min_height, st->max_height)
+				&& st->min_height > view->pending.height) {
+			size.height = view->pending.height;
+			forced = true;
+		}
+		if (forced) {
+			xdg_toplevel_view->force_clip = size;
+		}
+	}
+
 	if (xdg_toplevel_view->capture_tree) {
 		struct wlr_box capture_clip = {0};
-		if (!wlr_box_empty(&size)
+		if (!wlr_box_empty(&xdg_toplevel_view->force_clip)) {
+			capture_clip = xdg_toplevel_view->force_clip;
+		} else if (!wlr_box_empty(&size)
 				&& size.width == xdg_surface->geometry.width
 				&& size.height == xdg_surface->geometry.height) {
 			capture_clip = xdg_surface->geometry;

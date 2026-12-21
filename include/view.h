@@ -341,6 +341,13 @@ struct xdg_toplevel_view {
 	int letterbox_src_width;
 	int letterbox_src_height;
 
+	/*
+	 * Set when the client refused a size below its own minimum and we keep
+	 * the compositor's smaller size anyway: content is clipped to this box
+	 * (surface coordinates). Empty when not forcing.
+	 */
+	struct wlr_box force_clip;
+
 	/* Clipped capture subtree in root_view->capture.scene */
 	struct wlr_scene_tree *capture_tree;
 	struct wl_listener capture_tree_destroy;

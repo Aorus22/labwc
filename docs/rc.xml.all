@@ -147,6 +147,8 @@
     <drawContents>yes</drawContents>
     <!-- Borders are effectively 8 pixels wide regardless of visual appearance -->
     <minimumArea>8</minimumArea>
+    <!-- Do not enforce client minimum size; clip overflowing content instead -->
+    <ignoreMinSize>yes</ignoreMinSize>
 
     <!--
       Set cornerRange to a positive value to increase the size of corner
@@ -177,6 +179,14 @@
     <topMaximize>yes</topMaximize>
     <notifyClient>always</notifyClient>
   </snapping>
+
+  <!-- Restore un-maximized windows to a compact size -->
+  <unmaximize>
+    <compact>yes</compact>
+    <!-- Percent of the usable output area -->
+    <maxWidth>55</maxWidth>
+    <maxHeight>65</maxHeight>
+  </unmaximize>
 
   <!--
     Workspaces can be configured like this:

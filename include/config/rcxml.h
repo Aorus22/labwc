@@ -295,6 +295,13 @@ struct rcxml {
 	int snap_overlay_delay_inner;
 	int snap_overlay_delay_outer;
 	bool snap_top_maximize;
+
+	/* Compact un-maximize: cap restored size to % of usable area */
+	bool unmaximize_compact;
+	int unmaximize_max_width;   /* percent of usable area, 1-100 */
+	int unmaximize_max_height;  /* percent of usable area, 1-100 */
+	/* Ignore client minimum size (xdg min_size / ICCCM) and clip instead */
+	bool ignore_min_size;
 	enum tiling_events_mode snap_tiling_events_mode;
 
 	enum resize_indicator_mode resize_indicator;

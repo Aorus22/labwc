@@ -570,6 +570,22 @@ extending outward from the snapped edge.
 	edges, causing the window to occupy the top half of an output. Default
 	is yes.
 
+*<unmaximize><compact>* [yes|no]
+	If *yes*, a window that is un-maximized is restored to at most
+	*<unmaximize><maxWidth>* x *<unmaximize><maxHeight>* percent of the
+	usable area of its output (kept around its previous center). Windows
+	that have no stored size yet, e.g. because they started maximized,
+	are restored to exactly that size, centered. Windows that are already
+	smaller are not enlarged. Default is yes.
+
+*<unmaximize><maxWidth>* 10-100
+	Maximum width, in percent of the usable area, of a window restored by
+	un-maximize. Default is 55.
+
+*<unmaximize><maxHeight>* 10-100
+	Maximum height, in percent of the usable area, of a window restored by
+	un-maximize. Default is 65.
+
 *<snapping><notifyClient>* [always|region|edge|never]
 	Snapping windows can trigger corresponding tiling events for native
 	Wayland clients. Clients may use these events to alter their rendering
@@ -746,6 +762,13 @@ extending outward from the snapped edge.
 	of the border region for which mouse resizing will apply both
 	horizontally and vertically rather than one or the other. Default is
 	half the titlebar height.
+
+*<resize><ignoreMinSize>* [yes|no]
+	If *yes*, the minimum size declared by a client (xdg-toplevel
+	min_size) is not enforced by the compositor: windows can be resized
+	or snapped smaller than the client wants. A client that refuses to
+	shrink keeps drawing at its own minimum and the overflow is clipped.
+	Fixed-size windows (min == max) are left alone. Default is yes.
 
 *<resize><minimumArea>*
 	Treat borders of server-side decorations as if they were at least the

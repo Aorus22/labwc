@@ -1613,6 +1613,52 @@ in_interactive_move(struct view *view)
 		&& server.grabbed_view == view);
 }
 
+/*
+ * Compact un-maximize: make sure the geometry we later restore to is
+ * actually small. Many apps either start big or remember a near-fullscreen
+ * size, so un-maximizing would barely change anything. Cap the stored
+ * natural geometry to <unmaximize><maxWidth/maxHeight> percent of the usable
+ * area (never enlarging) and, when the client has no known size yet (0x0,
+ * e.g. it started maximized), pick that capped size centered on the output.
+ */
+static void
+view_compact_natural_geometry(struct view *view)
+{
+	if (!rc.unmaximize_compact || !output_is_usable(view->output)) {
+		return;
+	}
+
+	struct wlr_box usable = output_usable_area_in_layout_coords(view->output);
+	struct border margin = ssd_get_margin(view->ssd);
+	int frame_w = margin.left + margin.right;
+	int frame_h = margin.top + margin.bottom;
+	int max_w = MAX(usable.width * rc.unmaximize_max_width / 100 - frame_w,
+		LAB_MIN_VIEW_WIDTH);
+	int max_h = MAX(usable.height * rc.unmaximize_max_height / 100 - frame_h,
+		LAB_MIN_VIEW_HEIGHT);
+
+	struct wlr_box *nat = &view->natural_geometry;
+	if (wlr_box_empty(nat)) {
+		nat->width = max_w;
+		nat->height = max_h;
+		nat->x = usable.x + (usable.width - (max_w + frame_w)) / 2
+			+ margin.left;
+		nat->y = usable.y + (usable.height - (max_h + frame_h)) / 2
+			+ margin.top;
+		return;
+	}
+	if (nat->width > max_w) {
+		int cx = nat->x + nat->width / 2;
+		nat->width = max_w;
+		nat->x = cx - max_w / 2;
+	}
+	if (nat->height > max_h) {
+		int cy = nat->y + nat->height / 2;
+		nat->height = max_h;
+		nat->y = cy - max_h / 2;
+	}
+}
+
 void
 view_maximize(struct view *view, enum view_axis axis)
 {
@@ -1652,6 +1698,11 @@ view_maximize(struct view *view, enum view_axis axis)
 	 */
 	if (store_natural_geometry) {
 		view_store_natural_geometry(view);
+	}
+	if (axis == VIEW_AXIS_BOTH) {
+		/* Also covers drag-to-top maximize, where the natural
+		 * geometry was stored when the move started. */
+		view_compact_natural_geometry(view);
 	}
 
 	/*

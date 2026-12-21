@@ -1428,6 +1428,14 @@ entry(xmlNode *node, char *nodename, char *content)
 		rc.snap_overlay_delay_inner = atoi(content);
 	} else if (!strcasecmp(nodename, "outer.delay.overlay.snapping")) {
 		rc.snap_overlay_delay_outer = atoi(content);
+	} else if (!strcasecmp(nodename, "compact.unmaximize")) {
+		set_bool(content, &rc.unmaximize_compact);
+	} else if (!strcasecmp(nodename, "maxWidth.unmaximize")) {
+		rc.unmaximize_max_width = MAX(10, MIN(100, atoi(content)));
+	} else if (!strcasecmp(nodename, "maxHeight.unmaximize")) {
+		rc.unmaximize_max_height = MAX(10, MIN(100, atoi(content)));
+	} else if (!strcasecmp(nodename, "ignoreMinSize.resize")) {
+		set_bool(content, &rc.ignore_min_size);
 	} else if (!strcasecmp(nodename, "topMaximize.snapping")) {
 		set_bool(content, &rc.snap_top_maximize);
 	} else if (!strcasecmp(nodename, "notifyClient.snapping")) {
@@ -1931,6 +1939,10 @@ rcxml_init(void)
 	rc.snap_overlay_delay_inner = 500;
 	rc.snap_overlay_delay_outer = 500;
 	rc.snap_top_maximize = true;
+	rc.unmaximize_compact = true;
+	rc.unmaximize_max_width = 55;
+	rc.unmaximize_max_height = 65;
+	rc.ignore_min_size = true;
 	rc.snap_tiling_events_mode = LAB_TILING_EVENTS_ALWAYS;
 
 	rc.window_switcher.osd.show = true;
