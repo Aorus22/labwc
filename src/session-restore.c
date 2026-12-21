@@ -17,6 +17,7 @@
 #include <wlr/util/box.h>
 #include <wlr/util/log.h>
 #include "input/cursor.h"
+#include "animation.h"
 #include "labwc.h"
 #include "view.h"
 #include "workspaces.h"
@@ -519,6 +520,11 @@ reveal_all(void)
 	wl_list_for_each_safe(h, tmp, &held, link) {
 		if (h->view->scene_tree) {
 			wlr_scene_node_set_enabled(&h->view->scene_tree->node, true);
+			/* The map-time open animation ran while hidden: replay it */
+			if (!h->view->zoom_animation) {
+				h->view->zoom_animation = zoom_animation_start(h->view,
+					0.35, animation_curve_overshoot_in);
+			}
 		}
 		held_view_free(h);
 	}
