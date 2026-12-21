@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+#define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "session-restore.h"
 #include <gio/gdesktopappinfo.h>
@@ -9,7 +10,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <dirent.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
+#include <time.h>
+#include <unistd.h>
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_scene.h>
@@ -418,14 +425,98 @@ load_pending(void)
 	g_key_file_free(kf);
 }
 
+/*
+ * While the shell is loading, restored apps would fight it for the CPU
+ * (the shell's QML load slows down ~3x). Start them at the lowest CPU/IO
+ * priority and give them normal priority back when the windows are revealed.
+ */
+static time_t lowprio_since;
+
+static void
+lowprio_child_setup(gpointer data)
+{
+	setpriority(PRIO_PROCESS, 0, 19);
+	/* IOPRIO_WHO_PROCESS=1, class IDLE=3 << 13 */
+	syscall(SYS_ioprio_set, 1, 0, 3 << 13);
+}
+
+static void
+restore_normal_priority(void)
+{
+	long clk = sysconf(_SC_CLK_TCK);
+	double up = 0;
+	FILE *f = fopen("/proc/uptime", "r");
+	if (f) {
+		if (fscanf(f, "%lf", &up) != 1) {
+			up = 0;
+		}
+		fclose(f);
+	}
+	double max_age = difftime(time(NULL), lowprio_since) + 5.0;
+	DIR *proc = opendir("/proc");
+	if (!proc || clk <= 0 || up <= 0) {
+		if (proc) {
+			closedir(proc);
+		}
+		return;
+	}
+	uid_t me = getuid();
+	struct dirent *de;
+	while ((de = readdir(proc))) {
+		pid_t pid = (pid_t)atoi(de->d_name);
+		if (pid <= 0) {
+			continue;
+		}
+		char path[64];
+		snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+		char *statbuf = NULL;
+		gsize len = 0;
+		if (!g_file_get_contents(path, &statbuf, &len, NULL)) {
+			continue;
+		}
+		/* fields after the last ')': state ppid ... nice(17th) ... starttime(20th) */
+		char *rp = strrchr(statbuf, ')');
+		long nice = 0;
+		unsigned long long start = 0;
+		if (rp && sscanf(rp + 2,
+				"%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %*u %*u %*d %*d %*d %ld %*d %*d %llu",
+				&nice, &start) == 2 && nice == 19
+				&& up - (double)start / clk <= max_age) {
+			struct stat st;
+			char dir[64];
+			snprintf(dir, sizeof(dir), "/proc/%d", (int)pid);
+			if (stat(dir, &st) == 0 && st.st_uid == me) {
+				char tdir[64];
+				snprintf(tdir, sizeof(tdir), "/proc/%d/task", (int)pid);
+				DIR *tasks = opendir(tdir);
+				struct dirent *te;
+				while (tasks && (te = readdir(tasks))) {
+					int tid = atoi(te->d_name);
+					if (tid > 0) {
+						setpriority(PRIO_PROCESS, tid, 0);
+						syscall(SYS_ioprio_set, 1, tid, 2 << 13 | 4);
+					}
+				}
+				if (tasks) {
+					closedir(tasks);
+				}
+			}
+		}
+		g_free(statbuf);
+	}
+	closedir(proc);
+}
+
 static void
 launch_entry(struct entry *e)
 {
 	GError *err = NULL;
+	GSpawnChildSetupFunc setup = wait_for_shell ? lowprio_child_setup : NULL;
 	if (e->desktop_id) {
 		GDesktopAppInfo *info = g_desktop_app_info_new(e->desktop_id);
 		if (info) {
-			if (!g_app_info_launch(G_APP_INFO(info), NULL, NULL, &err)) {
+			if (!g_desktop_app_info_launch_uris_as_manager(info, NULL, NULL,
+					G_SPAWN_SEARCH_PATH, setup, NULL, NULL, NULL, &err)) {
 				wlr_log(WLR_ERROR, "session-restore: cannot launch %s: %s",
 					e->desktop_id, err->message);
 				g_error_free(err);
@@ -438,7 +529,7 @@ launch_entry(struct entry *e)
 		if (!g_spawn_async(NULL, e->argv, NULL,
 				G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL
 				| G_SPAWN_STDERR_TO_DEV_NULL,
-				NULL, NULL, NULL, &err)) {
+				setup, NULL, NULL, &err)) {
 			wlr_log(WLR_ERROR, "session-restore: cannot run %s: %s",
 				e->argv[0], err->message);
 			g_error_free(err);
@@ -545,6 +636,7 @@ static void
 reveal_all(void)
 {
 	revealed = true;
+	restore_normal_priority();
 	struct held_view *h, *tmp;
 	wl_list_for_each_safe(h, tmp, &held, link) {
 		if (h->view->scene_tree) {
@@ -606,6 +698,7 @@ handle_reveal_timer(void *data)
 static int
 handle_launch_timer(void *data)
 {
+	lowprio_since = time(NULL);
 	GHashTable *launched = g_hash_table_new(g_str_hash, g_str_equal);
 	struct entry *e;
 	wl_list_for_each(e, &pending, link) {
