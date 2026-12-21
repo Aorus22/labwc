@@ -93,6 +93,7 @@ enum view_layer {
 struct view;
 struct wlr_surface;
 struct foreign_toplevel;
+struct session_toplevel;
 
 /* Common to struct view and struct xwayland_unmanaged */
 struct mappable {
@@ -192,6 +193,8 @@ struct view {
 	enum ssd_preference ssd_preference;
 	bool shaded;
 	bool minimized;
+	/* placed by session-restore; may be held hidden until the shell loaded */
+	bool restored;
 	bool was_minimized_by_show_desktop_action;
 	enum view_axis maximized;
 	bool fullscreen;
@@ -331,6 +334,9 @@ struct view_query {
 struct xdg_toplevel_view {
 	struct view base;
 	struct wlr_xdg_surface *xdg_surface;
+
+	/* xdg-session-management binding, if the client added this toplevel */
+	struct session_toplevel *session_toplevel;
 
 	/* Optional black background fill behind fullscreen view */
 	struct wlr_scene_rect *fullscreen_bg;

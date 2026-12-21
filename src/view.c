@@ -34,6 +34,8 @@
 #include "regions.h"
 #include "resize-indicator.h"
 #include "session-lock.h"
+#include "session-management.h"
+#include "shortcuts-inhibit.h"
 #include "snap-constraints.h"
 #include "snap.h"
 #include "ssd.h"
@@ -605,6 +607,7 @@ view_moved(struct view *view)
 	ssd_update_geometry(view->ssd);
 	view_update_round_corners(view);
 	view_update_letterbox(view);
+	session_management_view_changed(view);
 	cursor_update_focus();
 	if (rc.resize_indicator && server.grabbed_view == view) {
 		resize_indicator_update(view);
@@ -2657,6 +2660,17 @@ void
 view_toggle_keybinds(struct view *view)
 {
 	assert(view);
+
+	/*
+	 * If the client has asked us to inhibit shortcuts (VM, remote
+	 * desktop, X11 keyboard grab), ToggleKeybinds switches that
+	 * inhibition on/off instead. This is the escape hatch for a client
+	 * that holds on to the keyboard.
+	 */
+	if (shortcuts_inhibit_toggle(view->surface)) {
+		return;
+	}
+
 	view->inhibits_keybinds = !view->inhibits_keybinds;
 
 	if (view->ssd_mode) {

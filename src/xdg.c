@@ -27,6 +27,8 @@
 #include "menu/menu.h"
 #include "node.h"
 #include "output.h"
+#include "session-management.h"
+#include "session-restore.h"
 #include "snap-constraints.h"
 #include "view.h"
 #include "view-impl-common.h"
@@ -391,6 +393,13 @@ handle_commit(struct wl_listener *listener, void *data)
 		}
 
 		/*
+		 * Apply state restored via xdg-session-management (if the
+		 * client asked for it) before anything else is decided.
+		 */
+		session_management_view_initial_commit(view);
+		session_restore_view_initial_commit(view);
+
+		/*
 		 * Handle initial fullscreen/maximize requests immediately after
 		 * scheduling the initial configure event (before it is sent) in
 		 * order to send the correct size and avoid flicker.
@@ -709,6 +718,8 @@ handle_destroy(struct wl_listener *listener, void *data)
 	wl_list_for_each_safe(popup, tmp, &xdg_toplevel_view->xdg_surface->popups, link) {
 		wlr_xdg_popup_destroy(popup);
 	}
+
+	session_management_view_destroyed(view);
 
 	xdg_toplevel_view->xdg_surface->data = NULL;
 	xdg_toplevel_view->xdg_surface = NULL;
@@ -1191,6 +1202,7 @@ handle_map(struct wl_listener *listener, void *data)
 
 	view_impl_map(view);
 	view->been_mapped = true;
+	session_restore_view_mapped(view);
 }
 
 static void

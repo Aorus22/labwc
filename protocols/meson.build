@@ -16,9 +16,15 @@ wayland_scanner_server = generator(
 server_protocols = [
 	'wlr-layer-shell-unstable-v1.xml',
 	'wlr-output-power-management-unstable-v1.xml',
+	'xdg-session-management-v1.xml',
+	'xwayland-keyboard-grab-unstable-v1.xml',
 ]
 
 server_protos_src = []
+# xdg-session-management references xdg_toplevel_interface, which
+# libwlroots does not export, so generate the interface code locally.
+server_protos_src += wayland_scanner_code.process(
+	wl_protocol_dir / 'stable/xdg-shell/xdg-shell.xml')
 server_protos_headers = []
 
 foreach xml : server_protocols

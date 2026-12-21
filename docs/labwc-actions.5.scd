@@ -268,6 +268,11 @@ Actions are used in menus and keyboard/mouse bindings.
 	delivered to Virtual Machines, VNC clients or nested compositors.
 	A second call will restore all original keybinds/mousebinds.
 
+	If the focused client has requested a keyboard shortcuts inhibitor
+	(or an Xwayland keyboard grab), keybinds are suppressed while it is
+	focused, except keybinds containing ToggleKeybinds. In that case this
+	action toggles the client's inhibitor instead.
+
 	This action will only affect the window that had keyboard focus when
 	the binding was executed. Thus when switching to another window, all
 	the usual keybinds will function again until switching back to the

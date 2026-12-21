@@ -77,6 +77,8 @@
 #include "resize-indicator.h"
 #include "scaled-buffer/scaled-buffer.h"
 #include "session-lock.h"
+#include "session-management.h"
+#include "shortcuts-inhibit.h"
 #include "ssd.h"
 #include "theme.h"
 #include "view.h"
@@ -337,6 +339,12 @@ server_global_filter(const struct wl_client *client, const struct wl_global *glo
 	 */
 	if (client != xwayland_client && !strcmp(iface->name, "xwayland_shell_v1")) {
 		/* Filter out the xwayland shell for usual clients */
+		return false;
+	}
+
+	/* Likewise, the keyboard grab protocol is for Xwayland only */
+	if (client != xwayland_client
+			&& !strcmp(iface->name, "zwp_xwayland_keyboard_grab_manager_v1")) {
 		return false;
 	}
 #endif
@@ -797,6 +805,8 @@ server_init(void)
 	server.text_input_manager = wlr_text_input_manager_v3_create(
 		server.wl_display);
 	seat_init();
+	shortcuts_inhibit_init();
+	session_management_init();
 	xdg_shell_init();
 	kde_server_decoration_init();
 	xdg_server_decoration_init();
@@ -1044,6 +1054,7 @@ server_finish(void)
 	wl_display_destroy_clients(server.wl_display);
 
 	nag_finish();
+	session_management_finish();
 	seat_finish();
 	output_finish();
 	blur_finish();

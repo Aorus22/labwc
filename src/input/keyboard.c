@@ -18,6 +18,7 @@
 #include "labwc.h"
 #include "menu/menu.h"
 #include "session-lock.h"
+#include "shortcuts-inhibit.h"
 #include "view.h"
 #include "workspaces.h"
 
@@ -205,6 +206,15 @@ match_keybinding_for_sym(uint32_t modifiers,
 		}
 		if (!(keybind->override_inhibition)) {
 			if (view_inhibits_actions(server.active_view, &keybind->actions)) {
+				continue;
+			}
+			/*
+			 * A client (VM, remote desktop, X11 grab) asked us to
+			 * leave the keyboard alone. ToggleKeybinds remains
+			 * usable as an escape hatch.
+			 */
+			if (shortcuts_inhibit_is_active()
+					&& !actions_contain_toggle_keybinds(&keybind->actions)) {
 				continue;
 			}
 		}

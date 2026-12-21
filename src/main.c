@@ -12,6 +12,7 @@
 #include "common/string-helpers.h"
 #include "config/rcxml.h"
 #include "config/session.h"
+#include "session-restore.h"
 #include "labwc.h"
 #include "theme.h"
 #include "translate.h"
@@ -160,6 +161,7 @@ idle_callback(void *data)
 	}
 
 	session_autostart_init();
+	session_restore_init();
 	if (ctx->startup_cmd) {
 		spawn_async_no_shell(ctx->startup_cmd);
 	}
@@ -293,6 +295,7 @@ main(int argc, char *argv[])
 
 	wl_display_run(server.wl_display);
 
+	session_restore_finish();
 	session_shutdown();
 
 	menu_finish();

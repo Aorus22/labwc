@@ -27,6 +27,9 @@ labwc_sources = files(
   'seat.c',
   'server.c',
   'session-lock.c',
+  'session-management.c',
+  'session-restore.c',
+  'shortcuts-inhibit.c',
   'show-desktop.c',
   'snap-constraints.c',
   'snap.c',
@@ -43,6 +46,7 @@ labwc_sources = files(
 
 if have_xwayland
   labwc_sources += files(
+    'xwayland-keyboard-grab.c',
     'xwayland.c',
     'xwayland-unmanaged.c',
   )
