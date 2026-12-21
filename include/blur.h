@@ -5,6 +5,8 @@
 #include <stdbool.h>
 
 void blur_init(void);
+/* [rain-glass] */
+void rain_update_timer(void);
 void blur_reconfigure(void);
 void blur_finish(void);
 

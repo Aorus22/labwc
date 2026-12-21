@@ -1618,6 +1618,23 @@ entry(xmlNode *node, char *nodename, char *content)
 		set_bool(content, &rc.paper.tape);
 	} else if (!strcasecmp(nodename, "exclude.paper")) {
 		snprintf(rc.paper.exclude, sizeof(rc.paper.exclude), "%s", content);
+	/* [rain-glass] */
+	} else if (!strcasecmp(nodename, "enabled.rain")) {
+		set_bool(content, &rc.rain.enabled);
+	} else if (!strcasecmp(nodename, "animate.rain")) {
+		set_bool(content, &rc.rain.animate);
+	} else if (!strcasecmp(nodename, "intensity.rain")) {
+		set_float(content, &rc.rain.intensity);
+	} else if (!strcasecmp(nodename, "dropSize.rain")) {
+		set_float(content, &rc.rain.drop_size);
+	} else if (!strcasecmp(nodename, "dropSpeed.rain")) {
+		set_float(content, &rc.rain.drop_speed);
+	} else if (!strcasecmp(nodename, "blurStrength.rain")) {
+		set_float(content, &rc.rain.blur_strength);
+	} else if (!strcasecmp(nodename, "outdoorRain.rain")) {
+		set_bool(content, &rc.rain.outdoor_rain);
+	} else if (!strcasecmp(nodename, "windAngle.rain")) {
+		set_float(content, &rc.rain.wind_angle);
 	} else if (!strcasecmp(nodename, "enabled.blur")) {
 		set_bool(content, &rc.blur.enabled);
 		rc.blur.enabled_set = true;

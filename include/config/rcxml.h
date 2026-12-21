@@ -146,6 +146,18 @@ struct paper_config {
 	char exclude[256];
 };
 
+/* [rain-glass] */
+struct rain_config {
+	bool enabled;
+	bool animate;
+	float intensity;
+	float drop_size;
+	float drop_speed;
+	float blur_strength;
+	bool outdoor_rain;
+	float wind_angle;
+};
+
 struct rcxml {
 	/* from command line */
 	char *config_dir;
@@ -303,6 +315,8 @@ struct rcxml {
 
 	/* Background blur (ext-background-effect-v1) */
 	struct blur_config blur;
+	/* [rain-glass] */
+	struct rain_config rain;
 	/* [paper-mode] */
 	struct paper_config paper;
 

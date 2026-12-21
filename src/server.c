@@ -54,6 +54,7 @@
 #include "action-ipc.h"
 #include "action.h"
 #include "blur.h"
+#include <time.h>
 #include "common/macros.h"
 #include "common/mem.h"
 #include "common/nag.h"
@@ -619,6 +620,18 @@ server_init(void)
 	server.scene = wlr_scene_create();
 	die_if_null(server.scene);
 	blur_init();
+	/* [rain-glass] apply <rain> config on startup */
+	wlr_scene_set_rain_options(server.scene, &(struct wlr_scene_rain_options){
+		.enabled = rc.rain.enabled,
+		.animate = rc.rain.animate,
+		.intensity = rc.rain.intensity > 0.0f ? rc.rain.intensity : 0.85f,
+		.drop_size = rc.rain.drop_size > 0.0f ? rc.rain.drop_size : 13.0f,
+		.drop_speed = rc.rain.drop_speed > 0.0f ? rc.rain.drop_speed : 1.0f,
+		.blur_strength = rc.rain.blur_strength > 0.0f ? rc.rain.blur_strength : 0.58f,
+		.outdoor_rain = rc.rain.outdoor_rain,
+		.wind_angle = rc.rain.wind_angle,
+	});
+	rain_update_timer();
 	/* [paper-mode] apply <paper> config on startup */
 	wlr_scene_set_paper_options(server.scene, &(struct wlr_scene_paper_options){
 		.enabled = rc.paper.enabled,
@@ -856,6 +869,50 @@ server_init(void)
 	xwayland_server_init(server.compositor);
 #endif
 	wl_event_loop_add_idle(server.wl_event_loop, nag_show_callback, NULL);
+}
+
+/* [rain-glass] 60fps animation timer (zero wakeups when rain or animation is off) */
+static struct wl_event_source *rain_anim_timer = NULL;
+
+static int
+handle_rain_anim_timer(void *data)
+{
+	(void)data;
+	if ((!rc.rain.enabled && !rc.rain.outdoor_rain) || !rc.rain.animate || !server.scene) {
+		return 0;
+	}
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	float t = (float)(ts.tv_sec % 10000) + (float)ts.tv_nsec * 1e-9f;
+	wlr_scene_set_rain_time(server.scene, t);
+	struct output *out;
+	wl_list_for_each(out, &server.outputs, link) {
+		if (out->scene_output && out->wlr_output && out->wlr_output->enabled) {
+			wlr_damage_ring_add_whole(&out->scene_output->damage_ring);
+			wlr_output_schedule_frame(out->wlr_output);
+		}
+	}
+	if (rain_anim_timer) {
+		wl_event_source_timer_update(rain_anim_timer, 16);
+	}
+	return 0;
+}
+
+void
+rain_update_timer(void)
+{
+	if (!rain_anim_timer && server.wl_event_loop) {
+		rain_anim_timer = wl_event_loop_add_timer(server.wl_event_loop,
+			handle_rain_anim_timer, NULL);
+	}
+	if (!rain_anim_timer) {
+		return;
+	}
+	if ((rc.rain.enabled || rc.rain.outdoor_rain) && rc.rain.animate) {
+		wl_event_source_timer_update(rain_anim_timer, 16);
+	} else {
+		wl_event_source_timer_update(rain_anim_timer, 0);
+	}
 }
 
 void

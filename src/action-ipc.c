@@ -135,6 +135,67 @@ run_action_line(char *line)
 		}
 		return;
 	}
+
+	/* [rain-glass] live SetRain IPC bridge from DMS RainGlassService */
+	if (strcmp(name, "SetRain") == 0) {
+		struct wlr_scene_rain_options opts = {
+			.enabled = rc.rain.enabled,
+			.animate = rc.rain.animate,
+			.intensity = rc.rain.intensity > 0.0f ? rc.rain.intensity : 0.85f,
+			.drop_size = rc.rain.drop_size > 0.0f ? rc.rain.drop_size : 13.0f,
+			.drop_speed = rc.rain.drop_speed > 0.0f ? rc.rain.drop_speed : 1.0f,
+			.blur_strength = rc.rain.blur_strength > 0.0f ? rc.rain.blur_strength : 0.58f,
+			.outdoor_rain = rc.rain.outdoor_rain,
+			.wind_angle = rc.rain.wind_angle,
+		};
+		char *kv_r;
+		while ((kv_r = strtok_r(NULL, " \t\n", &saveptr))) {
+			char *eq = strchr(kv_r, '=');
+			if (!eq) continue;
+			*eq = '\0';
+			const char *val = eq + 1;
+			if (strcmp(kv_r, "enabled") == 0) {
+				opts.enabled = (strcmp(val, "yes") == 0 || strcmp(val, "1") == 0 || strcmp(val, "true") == 0);
+			} else if (strcmp(kv_r, "animate") == 0) {
+				opts.animate = (strcmp(val, "yes") == 0 || strcmp(val, "1") == 0 || strcmp(val, "true") == 0);
+			} else if (strcmp(kv_r, "intensity") == 0) {
+				opts.intensity = strtof(val, NULL);
+			} else if (strcmp(kv_r, "dropSize") == 0) {
+				opts.drop_size = strtof(val, NULL);
+			} else if (strcmp(kv_r, "dropSpeed") == 0) {
+				opts.drop_speed = strtof(val, NULL);
+			} else if (strcmp(kv_r, "blurStrength") == 0) {
+				opts.blur_strength = strtof(val, NULL);
+			} else if (strcmp(kv_r, "outdoorRain") == 0) {
+				opts.outdoor_rain = (strcmp(val, "yes") == 0 || strcmp(val, "1") == 0 || strcmp(val, "true") == 0);
+			} else if (strcmp(kv_r, "windAngle") == 0) {
+				opts.wind_angle = strtof(val, NULL);
+			}
+		}
+		if (opts.intensity < 0.0f) opts.intensity = 0.0f;
+		if (opts.intensity > 1.0f) opts.intensity = 1.0f;
+		if (opts.drop_size < 4.0f) opts.drop_size = 4.0f;
+		if (opts.drop_size > 36.0f) opts.drop_size = 36.0f;
+		if (opts.drop_speed < 0.0f) opts.drop_speed = 0.0f;
+		if (opts.drop_speed > 5.0f) opts.drop_speed = 5.0f;
+		if (opts.blur_strength < 0.0f) opts.blur_strength = 0.0f;
+		if (opts.blur_strength > 1.0f) opts.blur_strength = 1.0f;
+		if (opts.wind_angle < -35.0f) opts.wind_angle = -35.0f;
+		if (opts.wind_angle > 35.0f) opts.wind_angle = 35.0f;
+
+		rc.rain.enabled = opts.enabled;
+		rc.rain.animate = opts.animate;
+		rc.rain.intensity = opts.intensity;
+		rc.rain.drop_size = opts.drop_size;
+		rc.rain.drop_speed = opts.drop_speed;
+		rc.rain.blur_strength = opts.blur_strength;
+		rc.rain.outdoor_rain = opts.outdoor_rain;
+		rc.rain.wind_angle = opts.wind_angle;
+
+		wlr_scene_set_rain_options(server.scene, &opts);
+		rain_update_timer();
+		return;
+	}
 	struct action *action = action_create(name);
 	if (!action) {
 		wlr_log(WLR_ERROR, "action-ipc: unknown action '%s'", name);
