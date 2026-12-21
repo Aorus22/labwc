@@ -247,6 +247,35 @@ read_cmdline(pid_t pid)
 	}
 	g_free(data);
 	g_free(path);
+
+	/*
+	 * AppImages run from a throw-away /tmp/.mount_* directory that no
+	 * longer exists at the next login: relaunch the .AppImage file itself
+	 * (the runtime exports its path in $APPIMAGE).
+	 */
+	if (argv && argv[0] && g_str_has_prefix(argv[0], "/tmp/.mount_")) {
+		char *epath = g_strdup_printf("/proc/%d/environ", (int)pid);
+		gchar *env = NULL;
+		gsize elen = 0;
+		char *image = NULL;
+		if (g_file_get_contents(epath, &env, &elen, NULL)) {
+			for (gsize i = 0; i < elen; i += strlen(env + i) + 1) {
+				if (g_str_has_prefix(env + i, "APPIMAGE=")) {
+					image = g_strdup(env + i + strlen("APPIMAGE="));
+					break;
+				}
+			}
+			g_free(env);
+		}
+		g_free(epath);
+		if (image && *image) {
+			g_strfreev(argv);
+			argv = g_new0(char *, 2);
+			argv[0] = image;
+		} else {
+			g_free(image);
+		}
+	}
 	return argv;
 }
 
