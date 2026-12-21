@@ -75,14 +75,15 @@ ssd_border_update(struct ssd *ssd)
 	assert(ssd->border.tree);
 
 	struct view *view = ssd->view;
-	if (view->maximized == VIEW_AXIS_BOTH
+	/* [paper-mode] hide straight SSD border lines when paper mode is active */
+	bool hide_border = (view->maximized == VIEW_AXIS_BOTH) || rc.paper.enabled;
+	if (hide_border
 			&& ssd->border.tree->node.enabled) {
-		/* Disable borders on maximize */
 		wlr_scene_node_set_enabled(&ssd->border.tree->node, false);
 		ssd->margin = ssd_thickness(ssd->view);
 	}
 
-	if (view->maximized == VIEW_AXIS_BOTH) {
+	if (hide_border) {
 		return;
 	} else if (!ssd->border.tree->node.enabled) {
 		/* And re-enabled them when unmaximized */

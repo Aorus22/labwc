@@ -137,6 +137,15 @@ struct blur_config {
 	bool refraction_set;
 };
 
+/* [paper-mode] */
+struct paper_config {
+	bool enabled;
+	float roughness;
+	float grain;
+	bool tape;
+	char exclude[256];
+};
+
 struct rcxml {
 	/* from command line */
 	char *config_dir;
@@ -294,6 +303,8 @@ struct rcxml {
 
 	/* Background blur (ext-background-effect-v1) */
 	struct blur_config blur;
+	/* [paper-mode] */
+	struct paper_config paper;
 
 	/* Window animations */
 	struct {

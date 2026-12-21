@@ -1434,6 +1434,13 @@ view_apply_maximized_geometry(struct view *view)
 	assert(output_is_usable(output));
 
 	struct wlr_box box = output_usable_area_in_layout_coords(output);
+	/* [paper-mode] give maximized windows the same rc.gap outer border as snap */
+	if (rc.gap > 0) {
+		box.x += rc.gap;
+		box.y += rc.gap;
+		box.width -= rc.gap * 2;
+		box.height -= rc.gap * 2;
+	}
 
 	/*
 	 * If one axis (horizontal or vertical) is unmaximized, it

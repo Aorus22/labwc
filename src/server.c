@@ -619,6 +619,13 @@ server_init(void)
 	server.scene = wlr_scene_create();
 	die_if_null(server.scene);
 	blur_init();
+	/* [paper-mode] apply <paper> config on startup */
+	wlr_scene_set_paper_options(server.scene, &(struct wlr_scene_paper_options){
+		.enabled = rc.paper.enabled,
+		.roughness = rc.paper.roughness > 0.0f ? rc.paper.roughness : 5.0f,
+		.grain = rc.paper.grain,
+		.tape = rc.paper.tape,
+	});
 
 	server.direct_scanout_enabled = server.scene->WLR_PRIVATE.direct_scanout;
 

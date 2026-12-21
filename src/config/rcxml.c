@@ -1607,6 +1607,17 @@ entry(xmlNode *node, char *nodename, char *content)
 		rc.mag_increment = MAX(0, rc.mag_increment);
 	} else if (!strcasecmp(nodename, "useFilter.magnifier")) {
 		set_bool(content, &rc.mag_filter);
+	/* [paper-mode] */
+	} else if (!strcasecmp(nodename, "enabled.paper")) {
+		set_bool(content, &rc.paper.enabled);
+	} else if (!strcasecmp(nodename, "roughness.paper")) {
+		set_float(content, &rc.paper.roughness);
+	} else if (!strcasecmp(nodename, "grain.paper")) {
+		set_float(content, &rc.paper.grain);
+	} else if (!strcasecmp(nodename, "tape.paper")) {
+		set_bool(content, &rc.paper.tape);
+	} else if (!strcasecmp(nodename, "exclude.paper")) {
+		snprintf(rc.paper.exclude, sizeof(rc.paper.exclude), "%s", content);
 	} else if (!strcasecmp(nodename, "enabled.blur")) {
 		set_bool(content, &rc.blur.enabled);
 		rc.blur.enabled_set = true;

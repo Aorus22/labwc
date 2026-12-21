@@ -52,6 +52,8 @@ ssd_titlebar_create(struct ssd *ssd)
 
 		/* Background */
 		subtree->bar = lab_wlr_scene_buffer_create(parent, titlebar_fill);
+		/* [paper-mode] */
+		wlr_scene_buffer_set_paper_ssd(subtree->bar, true);
 		/*
 		 * Work around the wlroots/pixman bug that widened 1px buffer
 		 * becomes translucent when bilinear filtering is used.
@@ -177,6 +179,8 @@ set_squared_corners(struct ssd *ssd, bool enable)
 	int corner_width = ssd_get_corner_width();
 	struct theme *theme = rc.theme;
 
+	/* [paper-mode] span full titlebar width without rounded corners when paper mode is on */
+	if (rc.paper.enabled) { enable = true; }
 	int x = enable ? 0 : corner_width;
 
 	enum ssd_active_state active;
