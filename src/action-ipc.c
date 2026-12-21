@@ -10,6 +10,7 @@
 #include <stdarg.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -20,11 +21,14 @@
 
 #include "action.h"
 #include "action-ipc.h"
+#include <wlr/types/wlr_scene.h>
+#include "config/rcxml.h"
 #include "animation.h"
 #include "blur.h"
 #include "common/mem.h"
 #include "foreign-toplevel/foreign.h"
 #include "labwc.h"
+#include "lock-snap.h"
 #include "output.h"
 #include "view.h"
 #include "workspaces.h"
@@ -68,6 +72,69 @@ run_action_line(char *line)
 		return;
 	}
 
+
+	/* [paper-mode] live SetPaper IPC bridge from DMS PaperModeService */
+	if (strcmp(name, "SetPaper") == 0) {
+		struct wlr_scene_paper_options opts = {
+			.enabled = rc.paper.enabled,
+			.roughness = rc.paper.roughness > 0.0f ? rc.paper.roughness : 5.0f,
+			.grain = rc.paper.grain,
+			.tape = rc.paper.tape,
+		};
+		char *kv_p;
+		while ((kv_p = strtok_r(NULL, " \t\n", &saveptr))) {
+			char *eq = strchr(kv_p, '=');
+			if (!eq) continue;
+			*eq = '\0';
+			const char *val = eq + 1;
+			if (strcmp(kv_p, "enabled") == 0) {
+				opts.enabled = (strcmp(val, "yes") == 0 || strcmp(val, "1") == 0 || strcmp(val, "true") == 0);
+			} else if (strcmp(kv_p, "roughness") == 0) {
+				opts.roughness = strtof(val, NULL);
+			} else if (strcmp(kv_p, "grain") == 0) {
+				opts.grain = strtof(val, NULL);
+			} else if (strcmp(kv_p, "tape") == 0) {
+				opts.tape = (strcmp(val, "yes") == 0 || strcmp(val, "1") == 0 || strcmp(val, "true") == 0);
+			} else if (strcmp(kv_p, "exclude") == 0) {
+				snprintf(rc.paper.exclude, sizeof(rc.paper.exclude), "%s", val);
+			}
+		}
+		rc.paper.enabled = opts.enabled;
+		rc.paper.roughness = opts.roughness;
+		rc.paper.grain = opts.grain;
+		rc.paper.tape = opts.tape;
+		wlr_scene_set_paper_options(server.scene, &opts);
+		struct output *out;
+		wl_list_for_each(out, &server.outputs, link) {
+			if (out->scene_output) {
+				wlr_damage_ring_add_whole(&out->scene_output->damage_ring);
+				wlr_output_schedule_frame(out->wlr_output);
+			}
+		}
+		return;
+	}
+	if (strcmp(name, "ForceClose") == 0) {
+		if (view) {
+			pid_t pid = view->impl && view->impl->get_pid
+				? view->impl->get_pid(view) : -1;
+			if (pid <= 0 || pid == getpid() || kill(pid, SIGKILL) != 0) {
+				view_close(view);
+			}
+		}
+		return;
+	}
+	if (strcmp(name, "ToggleLockSnapLeft") == 0) {
+		if (view) {
+			lock_snap_toggle(view, LAB_EDGE_LEFT);
+		}
+		return;
+	}
+	if (strcmp(name, "ToggleLockSnapRight") == 0) {
+		if (view) {
+			lock_snap_toggle(view, LAB_EDGE_RIGHT);
+		}
+		return;
+	}
 	struct action *action = action_create(name);
 	if (!action) {
 		wlr_log(WLR_ERROR, "action-ipc: unknown action '%s'", name);
@@ -275,6 +342,7 @@ static void
 append_view_json(struct json_buf *b, struct view *view)
 {
 	const char *identifier = foreign_toplevel_identifier(view->foreign_toplevel);
+	pid_t pid = view->impl && view->impl->get_pid ? view->impl->get_pid(view) : -1;
 	jb_puts(b, "{\"id\":");
 	jb_printf(b, "\"%lu\"", (unsigned long)view);
 	jb_puts(b, ",\"identifier\":");
@@ -285,6 +353,7 @@ append_view_json(struct json_buf *b, struct view *view)
 	jb_string(b, view->app_id);
 	jb_puts(b, ",\"output\":");
 	jb_string(b, view_output_name(view));
+	jb_printf(b, ",\"pid\":%d", (int)pid);
 	jb_printf(b, ",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d",
 		view->current.x, view->current.y,
 		view->current.width, view->current.height);
@@ -432,6 +501,25 @@ handle_request(struct action_ipc_client *client)
 		static const char response[] = "showdesktop\n";
 		return client_queue_response(client, response, sizeof(response) - 1);
 	}
+	if (strncmp(request, "?active-window", 14) == 0) {
+		struct view *view = server.active_view;
+		char response[192];
+		if (!view) {
+			static const char empty[] =
+				"{\"id\":\"\",\"alwaysOnTop\":false,\"lockSnap\":\"none\"}\n";
+			return client_queue_response(client, empty, sizeof(empty) - 1);
+		}
+		enum lab_edge lock_edge = lock_snap_get_edge(view);
+		const char *lock_str = lock_edge == LAB_EDGE_LEFT ? "left"
+			: (lock_edge == LAB_EDGE_RIGHT ? "right" : "none");
+		int length = snprintf(response, sizeof(response),
+			"{\"id\":\"%lu\",\"alwaysOnTop\":%s,\"lockSnap\":\"%s\"}\n",
+			(unsigned long)view,
+			view->layer == VIEW_LAYER_ALWAYS_ON_TOP ? "true" : "false",
+			lock_str);
+		return length > 0 && (size_t)length < sizeof(response)
+			&& client_queue_response(client, response, (size_t)length);
+	}
 	if (strncmp(request, "?state", 6) == 0) {
 		struct json_buf buffer = {0};
 		bool ok = build_state_json(&buffer);
@@ -468,6 +556,23 @@ handle_request(struct action_ipc_client *client)
 				sizeof(error_response) - 1);
 		}
 		view_close(view);
+		return client_queue_response(client, ok_response,
+			sizeof(ok_response) - 1);
+	}
+	if (strncmp(request, "?kill ", 6) == 0) {
+		unsigned long id = strtoul(request + 6, NULL, 10);
+		struct view *view = view_from_id(id);
+		static const char ok_response[] = "ok\n";
+		static const char error_response[] = "error: no such window\n";
+		if (!view) {
+			return client_queue_response(client, error_response,
+				sizeof(error_response) - 1);
+		}
+		pid_t pid = view->impl && view->impl->get_pid
+			? view->impl->get_pid(view) : -1;
+		if (pid <= 0 || pid == getpid() || kill(pid, SIGKILL) != 0) {
+			view_close(view);
+		}
 		return client_queue_response(client, ok_response,
 			sizeof(ok_response) - 1);
 	}
