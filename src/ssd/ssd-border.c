@@ -2,6 +2,7 @@
 
 #include <assert.h>
 #include <wlr/types/wlr_scene.h>
+#include "buffer.h"
 #include "common/macros.h"
 #include "common/scene-helpers.h"
 #include "config/rcxml.h"
@@ -53,6 +54,11 @@ ssd_border_create(struct ssd *ssd)
 		wlr_scene_node_set_position(&subtree->top->node,
 			theme->border_width + corner_width,
 			-(ssd->titlebar.height + theme->border_width));
+
+		subtree->corner_bottom_left = lab_wlr_scene_buffer_create(parent,
+			&theme->window[active].corner_bottom_left_normal->base);
+		subtree->corner_bottom_right = lab_wlr_scene_buffer_create(parent,
+			&theme->window[active].corner_bottom_right_normal->base);
 	}
 
 	if (view->maximized == VIEW_AXIS_BOTH) {
@@ -84,6 +90,7 @@ ssd_border_update(struct ssd *ssd)
 	}
 
 	if (hide_border) {
+		wlr_scene_tree_set_bottom_corner_radius(view->content_tree, 0, 0, 0);
 		return;
 	} else if (!ssd->border.tree->node.enabled) {
 		/* And re-enabled them when unmaximized */
@@ -117,12 +124,21 @@ ssd_border_update(struct ssd *ssd)
 	 *  |_______________|
 	 */
 
+	bool round_bottom = !ssd->state.was_squared
+		&& ssd->titlebar.height > 0 && rc.corner_radius > 0;
+	int r = round_bottom ? rc.corner_radius : 0;
+
+	wlr_scene_tree_set_bottom_corner_radius(view->content_tree,
+		r, width, height);
+
 	int side_height = ssd->state.was_squared
 		? height + ssd->titlebar.height
-		: height;
+		: MAX(height - r, 0);
 	int side_y = ssd->state.was_squared
 		? -ssd->titlebar.height
 		: 0;
+	int bottom_width = round_bottom ? MAX(width - 2 * r, 0) : full_width;
+	int bottom_x = round_bottom ? theme->border_width + r : 0;
 	int top_width = ssd->titlebar.height <= 0 || ssd->state.was_squared
 		? full_width
 		: MAX(width - 2 * corner_width, 0);
@@ -145,14 +161,25 @@ ssd_border_update(struct ssd *ssd)
 			theme->border_width + width, side_y);
 
 		wlr_scene_rect_set_size(subtree->bottom,
-			full_width, theme->border_width);
+			bottom_width, theme->border_width);
 		wlr_scene_node_set_position(&subtree->bottom->node,
-			0, height);
+			bottom_x, height);
 
 		wlr_scene_rect_set_size(subtree->top,
 			top_width, theme->border_width);
 		wlr_scene_node_set_position(&subtree->top->node,
 			top_x, -(ssd->titlebar.height + theme->border_width));
+
+		wlr_scene_node_set_enabled(&subtree->corner_bottom_left->node,
+			round_bottom && height >= r && width >= 2 * r);
+		wlr_scene_node_set_enabled(&subtree->corner_bottom_right->node,
+			round_bottom && height >= r && width >= 2 * r);
+		if (round_bottom) {
+			wlr_scene_node_set_position(&subtree->corner_bottom_left->node,
+				0, height - r);
+			wlr_scene_node_set_position(&subtree->corner_bottom_right->node,
+				theme->border_width + width - r, height - r);
+		}
 	}
 }
 

@@ -557,6 +557,32 @@ view_move(struct view *view, int x, int y)
 	});
 }
 
+static void
+view_update_round_corners(struct view *view)
+{
+	if (!view || !view->content_tree) {
+		return;
+	}
+	if (view->ssd_mode == LAB_SSD_MODE_FULL) {
+		return;
+	}
+	bool round = view->mapped
+		&& !view->fullscreen
+		&& view->maximized == VIEW_AXIS_NONE
+		&& view_is_floating(view)
+		&& !view_is_waydroid(view)
+		&& !rc.paper.enabled
+		&& rc.corner_radius > 0;
+	if (round) {
+		int h = view_effective_height(view, /* use_pending */ false);
+		wlr_scene_tree_set_corner_radii(view->content_tree,
+			rc.corner_radius, rc.corner_radius,
+			view->current.width, h);
+	} else {
+		wlr_scene_tree_set_corner_radii(view->content_tree, 0, 0, 0, 0);
+	}
+}
+
 void
 view_moved(struct view *view)
 {
@@ -577,6 +603,7 @@ view_moved(struct view *view)
 	}
 	view_update_outputs(view);
 	ssd_update_geometry(view->ssd);
+	view_update_round_corners(view);
 	view_update_letterbox(view);
 	cursor_update_focus();
 	if (rc.resize_indicator && server.grabbed_view == view) {
@@ -1836,6 +1863,7 @@ view_set_ssd_mode(struct view *view, enum lab_ssd_mode mode)
 	if (!view_is_floating(view)) {
 		view_apply_special_geometry(view);
 	}
+	view_update_round_corners(view);
 }
 
 void

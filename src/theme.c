@@ -44,7 +44,9 @@ struct button {
 
 enum rounded_corner {
 	ROUNDED_CORNER_TOP_LEFT,
-	ROUNDED_CORNER_TOP_RIGHT
+	ROUNDED_CORNER_TOP_RIGHT,
+	ROUNDED_CORNER_BOTTOM_LEFT,
+	ROUNDED_CORNER_BOTTOM_RIGHT,
 };
 
 struct rounded_corner_ctx {
@@ -1235,41 +1237,46 @@ rounded_rect(struct rounded_corner_ctx *ctx)
 	 *    O                    |
 	 *    +--------------------+
 	 */
-	cairo_set_line_width(cairo, 0.0);
-	cairo_new_sub_path(cairo);
-	switch (ctx->corner) {
-	case ROUNDED_CORNER_TOP_LEFT:
-		cairo_arc(cairo, r, r, r, 180 * deg, 270 * deg);
-		cairo_line_to(cairo, w, 0);
-		cairo_line_to(cairo, w, h);
-		cairo_line_to(cairo, 0, h);
-		break;
-	case ROUNDED_CORNER_TOP_RIGHT:
-		cairo_arc(cairo, w - r, r, r, -90 * deg, 0 * deg);
-		cairo_line_to(cairo, w, h);
-		cairo_line_to(cairo, 0, h);
-		cairo_line_to(cairo, 0, 0);
-		break;
-	}
-	cairo_close_path(cairo);
-	cairo_set_operator(cairo, CAIRO_OPERATOR_SOURCE);
-	/*
-	 * We need to offset the fill pattern vertically by the border
-	 * width to line up with the rest of the titlebar. This is done
-	 * by applying a transformation matrix to the pattern temporarily.
-	 * It would be better to copy the pattern, but cairo does not
-	 * provide a simple way to this.
-	 */
-	cairo_matrix_t matrix;
-	cairo_matrix_init_translate(&matrix, 0, -ctx->line_width);
-	cairo_pattern_set_matrix(ctx->fill_pattern, &matrix);
-	cairo_set_source(cairo, ctx->fill_pattern);
-	cairo_fill_preserve(cairo);
-	cairo_stroke(cairo);
+	if (ctx->fill_pattern) {
+		cairo_set_line_width(cairo, 0.0);
+		cairo_new_sub_path(cairo);
+		switch (ctx->corner) {
+		case ROUNDED_CORNER_TOP_LEFT:
+			cairo_arc(cairo, r, r, r, 180 * deg, 270 * deg);
+			cairo_line_to(cairo, w, 0);
+			cairo_line_to(cairo, w, h);
+			cairo_line_to(cairo, 0, h);
+			break;
+		case ROUNDED_CORNER_TOP_RIGHT:
+			cairo_arc(cairo, w - r, r, r, -90 * deg, 0 * deg);
+			cairo_line_to(cairo, w, h);
+			cairo_line_to(cairo, 0, h);
+			cairo_line_to(cairo, 0, 0);
+			break;
+		case ROUNDED_CORNER_BOTTOM_LEFT:
+		case ROUNDED_CORNER_BOTTOM_RIGHT:
+			break;
+		}
+		cairo_close_path(cairo);
+		cairo_set_operator(cairo, CAIRO_OPERATOR_SOURCE);
+		/*
+		 * We need to offset the fill pattern vertically by the border
+		 * width to line up with the rest of the titlebar. This is done
+		 * by applying a transformation matrix to the pattern temporarily.
+		 * It would be better to copy the pattern, but cairo does not
+		 * provide a simple way to this.
+		 */
+		cairo_matrix_t matrix;
+		cairo_matrix_init_translate(&matrix, 0, -ctx->line_width);
+		cairo_pattern_set_matrix(ctx->fill_pattern, &matrix);
+		cairo_set_source(cairo, ctx->fill_pattern);
+		cairo_fill_preserve(cairo);
+		cairo_stroke(cairo);
 
-	/* Reset the fill pattern transformation matrix afterward */
-	cairo_matrix_init_identity(&matrix);
-	cairo_pattern_set_matrix(ctx->fill_pattern, &matrix);
+		/* Reset the fill pattern transformation matrix afterward */
+		cairo_matrix_init_identity(&matrix);
+		cairo_pattern_set_matrix(ctx->fill_pattern, &matrix);
+	}
 
 	/*
 	 * Stroke horizontal and vertical borders, shown by Xs and Ys
@@ -1303,6 +1310,9 @@ rounded_rect(struct rounded_corner_ctx *ctx)
 		cairo_line_to(cairo, w - r, half_line_width);
 		cairo_move_to(cairo, w - half_line_width, r);
 		cairo_line_to(cairo, w - half_line_width, h);
+		break;
+	case ROUNDED_CORNER_BOTTOM_LEFT:
+	case ROUNDED_CORNER_BOTTOM_RIGHT:
 		break;
 	}
 	cairo_stroke(cairo);
@@ -1358,6 +1368,14 @@ rounded_rect(struct rounded_corner_ctx *ctx)
 	case ROUNDED_CORNER_TOP_RIGHT:
 		cairo_move_to(cairo, w - r, half_line_width);
 		cairo_arc(cairo, w - r, r, r - half_line_width, -90 * deg, 0 * deg);
+		break;
+	case ROUNDED_CORNER_BOTTOM_LEFT:
+		cairo_set_operator(cairo, CAIRO_OPERATOR_SOURCE);
+		cairo_arc(cairo, w, 0, r - half_line_width, 90 * deg, 180 * deg);
+		break;
+	case ROUNDED_CORNER_BOTTOM_RIGHT:
+		cairo_set_operator(cairo, CAIRO_OPERATOR_SOURCE);
+		cairo_arc(cairo, 0, 0, r - half_line_width, 0 * deg, 90 * deg);
 		break;
 	}
 	cairo_stroke(cairo);
@@ -1466,6 +1484,24 @@ create_corners(struct theme *theme)
 		theme->window[active].corner_top_left_normal = rounded_rect(&ctx);
 		ctx.corner = ROUNDED_CORNER_TOP_RIGHT;
 		theme->window[active].corner_top_right_normal = rounded_rect(&ctx);
+
+		struct wlr_box bottom_box = {
+			.x = 0,
+			.y = 0,
+			.width = rc.corner_radius + theme->border_width,
+			.height = rc.corner_radius + theme->border_width,
+		};
+		struct rounded_corner_ctx bctx = {
+			.box = &bottom_box,
+			.radius = rc.corner_radius + theme->border_width,
+			.line_width = theme->border_width,
+			.fill_pattern = NULL,
+			.border_color = theme->window[active].border_color,
+			.corner = ROUNDED_CORNER_BOTTOM_LEFT,
+		};
+		theme->window[active].corner_bottom_left_normal = rounded_rect(&bctx);
+		bctx.corner = ROUNDED_CORNER_BOTTOM_RIGHT;
+		theme->window[active].corner_bottom_right_normal = rounded_rect(&bctx);
 	}
 }
 
@@ -1903,6 +1939,8 @@ theme_finish(struct theme *theme)
 		zdrop(&theme->window[active].titlebar_fill);
 		zdrop(&theme->window[active].corner_top_left_normal);
 		zdrop(&theme->window[active].corner_top_right_normal);
+		zdrop(&theme->window[active].corner_bottom_left_normal);
+		zdrop(&theme->window[active].corner_bottom_right_normal);
 		zdrop(&theme->window[active].shadow_corner_top);
 		zdrop(&theme->window[active].shadow_corner_bottom);
 		zdrop(&theme->window[active].shadow_edge);

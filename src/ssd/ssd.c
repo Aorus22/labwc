@@ -273,6 +273,9 @@ ssd_destroy(struct ssd *ssd)
 
 	/* Maybe reset hover view */
 	struct view *view = ssd->view;
+	if (view && view->content_tree) {
+		wlr_scene_tree_set_bottom_corner_radius(view->content_tree, 0, 0, 0);
+	}
 	if (server.hovered_button && node_view_from_node(
 			server.hovered_button->node) == view) {
 		server.hovered_button = NULL;
