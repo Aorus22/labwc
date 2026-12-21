@@ -790,6 +790,12 @@ handle_set_parent(struct wl_listener *listener, void *data)
 	if (view_root == view) {
 		return;
 	}
+	if (view->foreign_toplevel
+			&& window_rules_get_property(view, "skipTaskbar")
+				!= LAB_PROP_FALSE) {
+		foreign_toplevel_destroy(view->foreign_toplevel);
+		view->foreign_toplevel = NULL;
+	}
 	struct wlr_scene_node *node, *tmp;
 	wl_list_for_each_safe(node, tmp, &view->capture.scene->tree.children, link) {
 		wlr_log(WLR_DEBUG, "moving capture scene node to view_root");

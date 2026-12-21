@@ -32,14 +32,19 @@ view_impl_map(struct view *view)
 	/*
 	 * Create foreign-toplevel handle, respecting skipTaskbar rules.
 	 * Also exclude unfocusable views (popups, floating toolbars,
-	 * etc.) as these should not be shown in taskbars/docks/etc.
+	 * etc.) and transient child/modal dialog views (unless explicitly
+	 * overridden with skipTaskbar="no") so modal popovers do not appear
+	 * as separate apps in taskbars/docks.
 	 */
+	enum property skip_taskbar =
+		window_rules_get_property(view, "skipTaskbar");
+	struct view *parent = view->impl->get_parent(view);
+	bool is_child_or_modal = view_is_modal_dialog(view) || parent != NULL;
 	if (!view->foreign_toplevel && view_is_focusable(view)
-			&& window_rules_get_property(view, "skipTaskbar")
-				!= LAB_PROP_TRUE) {
+			&& skip_taskbar != LAB_PROP_TRUE
+			&& (!is_child_or_modal || skip_taskbar == LAB_PROP_FALSE)) {
 		view->foreign_toplevel = foreign_toplevel_create(view);
 
-		struct view *parent = view->impl->get_parent(view);
 		if (parent && parent->foreign_toplevel) {
 			foreign_toplevel_set_parent(view->foreign_toplevel,
 				parent->foreign_toplevel);
