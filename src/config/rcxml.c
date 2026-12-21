@@ -1663,6 +1663,22 @@ entry(xmlNode *node, char *nodename, char *content)
 		snprintf(rc.blur.preset, sizeof(rc.blur.preset), "%s", content);
 	} else if (!strcasecmp(nodename, "source.blur")) {
 		rc.blur.source = !strcasecmp(content, "wallpaper") ? 1 : 0;
+	} else if (!strcasecmp(nodename, "clearGlass.blur")) {
+		set_bool(content, &rc.blur.clear_glass);
+	} else if (!strcasecmp(nodename, "adaptiveTint.blur")) {
+		set_float(content, &rc.blur.adaptive_tint);
+	} else if (!strcasecmp(nodename, "adaptiveDarken.blur")) {
+		set_float(content, &rc.blur.adaptive_darken);
+	} else if (!strcasecmp(nodename, "rimCrispness.blur")) {
+		set_float(content, &rc.blur.rim_crispness);
+	} else if (!strcasecmp(nodename, "rimDynamic.blur")) {
+		set_float(content, &rc.blur.rim_dynamic);
+	} else if (!strcasecmp(nodename, "meniscus.blur")) {
+		set_float(content, &rc.blur.meniscus);
+	} else if (!strcasecmp(nodename, "topSheen.blur")) {
+		set_float(content, &rc.blur.top_sheen);
+	} else if (!strcasecmp(nodename, "cornerRadius.blur")) {
+		set_float(content, &rc.blur.corner_radius);
 	} else if (!strcasecmp(nodename, "edgeHighlights.blur")) {
 		set_bool(content, &rc.blur.edge_highlights);
 	} else if (!strcasecmp(nodename, "blurLayer.blur")) {
@@ -1986,6 +2002,14 @@ rcxml_init(void)
 	rc.blur.inner_shadow = 0.3f;
 	rc.blur.refraction = 1.0f;
 	rc.blur.source = 0;
+	rc.blur.clear_glass = false;
+	rc.blur.adaptive_tint = 0.0f;
+	rc.blur.adaptive_darken = 0.0f;
+	rc.blur.rim_crispness = 0.0f;
+	rc.blur.rim_dynamic = 0.0f;
+	rc.blur.meniscus = 0.0f;
+	rc.blur.top_sheen = 0.0f;
+	rc.blur.corner_radius = 0.0f;
 
 	rc.blur.enabled_set = false;
 	rc.blur.passes_set = false;

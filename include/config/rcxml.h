@@ -118,6 +118,15 @@ struct blur_config {
 	float refraction;
 	/* [mica] 0 = live backdrop (default), 1 = cached wallpaper blur */
 	int source;
+	/* [tahoe-glass] */
+	bool clear_glass;
+	float adaptive_tint;
+	float adaptive_darken;
+	float rim_crispness;
+	float rim_dynamic;
+	float meniscus;
+	float top_sheen;
+	float corner_radius;
 
 	bool enabled_set;
 	bool passes_set;

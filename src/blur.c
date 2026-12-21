@@ -61,6 +61,15 @@ blur_options_from_config(void)
 		.refraction = rc.blur.refraction,
 		.source = rc.blur.source == 1 ? WLR_SCENE_BLUR_SOURCE_WALLPAPER
 			: WLR_SCENE_BLUR_SOURCE_BACKDROP,
+		/* [tahoe-glass] */
+		.clear_glass = rc.blur.clear_glass,
+		.adaptive_tint = rc.blur.adaptive_tint,
+		.adaptive_darken = rc.blur.adaptive_darken,
+		.rim_crispness = rc.blur.rim_crispness,
+		.rim_dynamic = rc.blur.rim_dynamic,
+		.meniscus = rc.blur.meniscus,
+		.top_sheen = rc.blur.top_sheen,
+		.corner_radius = rc.blur.corner_radius,
 	};
 	memcpy(options.tint, rc.blur.tint, sizeof(options.tint));
 
@@ -296,6 +305,23 @@ blur_apply_query(const char *query)
 			rc.blur.source = !strcmp(value, "wallpaper") ? 1 : 0;
 		} else if (!strcmp(key, "refraction")) {
 			rc.blur.refraction = clamp_float(atof(value), 0.0f, 1.0f);
+		} else if (!strcmp(key, "clearGlass")) {
+			rc.blur.clear_glass = !strcmp(value, "yes")
+				|| !strcmp(value, "true") || !strcmp(value, "1");
+		} else if (!strcmp(key, "adaptiveTint")) {
+			rc.blur.adaptive_tint = clamp_float(atof(value), 0.0f, 1.0f);
+		} else if (!strcmp(key, "adaptiveDarken")) {
+			rc.blur.adaptive_darken = clamp_float(atof(value), 0.0f, 1.0f);
+		} else if (!strcmp(key, "rimCrispness")) {
+			rc.blur.rim_crispness = clamp_float(atof(value), 0.0f, 1.0f);
+		} else if (!strcmp(key, "rimDynamic")) {
+			rc.blur.rim_dynamic = clamp_float(atof(value), 0.0f, 1.0f);
+		} else if (!strcmp(key, "meniscus")) {
+			rc.blur.meniscus = clamp_float(atof(value), 0.0f, 1.0f);
+		} else if (!strcmp(key, "topSheen")) {
+			rc.blur.top_sheen = clamp_float(atof(value), 0.0f, 1.0f);
+		} else if (!strcmp(key, "cornerRadius")) {
+			rc.blur.corner_radius = clamp_float(atof(value), 0.0f, 64.0f);
 		} else {
 			continue;
 		}
