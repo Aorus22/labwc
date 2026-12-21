@@ -1202,7 +1202,6 @@ handle_map(struct wl_listener *listener, void *data)
 
 	view_impl_map(view);
 	view->been_mapped = true;
-	session_restore_view_mapped(view);
 }
 
 static void

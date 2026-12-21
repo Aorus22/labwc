@@ -14,7 +14,5 @@ void session_restore_init(void);
 void session_restore_finish(void);
 /* Place a newly created xdg toplevel according to the saved state */
 void session_restore_view_initial_commit(struct view *view);
-/* Hide restored windows until the shell is ready; call after map */
-void session_restore_view_mapped(struct view *view);
 
 #endif

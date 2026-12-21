@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-2.0-only
-#define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "session-restore.h"
 #include <gio/gdesktopappinfo.h>
@@ -10,27 +9,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <dirent.h>
-#include <sys/resource.h>
-#include <sys/stat.h>
-#include <sys/syscall.h>
 #include <sys/types.h>
-#include <time.h>
-#include <unistd.h>
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/box.h>
 #include <wlr/util/log.h>
-#include "input/cursor.h"
-#include "animation.h"
 #include "labwc.h"
 #include "view.h"
 #include "workspaces.h"
 
 #define SNAPSHOT_INTERVAL_MS 20000
-#define LAUNCH_EARLY_MS 1500
 #define SHELL_POLL_MS 500
 #define SHELL_MAX_WAIT_MS 60000
 #define PENDING_TIMEOUT_MS 60000
@@ -49,7 +39,7 @@ struct entry {
 
 static bool enabled = true;
 static bool wait_for_shell = true;
-static int launch_delay_s = 3;
+static int launch_delay_s;
 static char *shell_bus_name;
 static int waited_ms;
 static bool shell_seen;
@@ -61,9 +51,6 @@ static struct wl_list pending; /* struct entry, saved windows waiting for a view
 static bool pending_active;
 static struct wl_event_source *snapshot_timer;
 static struct wl_event_source *launch_timer;
-static struct wl_event_source *reveal_timer;
-static bool revealed;
-static struct wl_list held; /* struct held_view */
 static struct wl_event_source *expire_timer;
 
 static void
@@ -425,98 +412,14 @@ load_pending(void)
 	g_key_file_free(kf);
 }
 
-/*
- * While the shell is loading, restored apps would fight it for the CPU
- * (the shell's QML load slows down ~3x). Start them at the lowest CPU/IO
- * priority and give them normal priority back when the windows are revealed.
- */
-static time_t lowprio_since;
-
-static void
-lowprio_child_setup(gpointer data)
-{
-	setpriority(PRIO_PROCESS, 0, 19);
-	/* IOPRIO_WHO_PROCESS=1, class IDLE=3 << 13 */
-	syscall(SYS_ioprio_set, 1, 0, 3 << 13);
-}
-
-static void
-restore_normal_priority(void)
-{
-	long clk = sysconf(_SC_CLK_TCK);
-	double up = 0;
-	FILE *f = fopen("/proc/uptime", "r");
-	if (f) {
-		if (fscanf(f, "%lf", &up) != 1) {
-			up = 0;
-		}
-		fclose(f);
-	}
-	double max_age = difftime(time(NULL), lowprio_since) + 5.0;
-	DIR *proc = opendir("/proc");
-	if (!proc || clk <= 0 || up <= 0) {
-		if (proc) {
-			closedir(proc);
-		}
-		return;
-	}
-	uid_t me = getuid();
-	struct dirent *de;
-	while ((de = readdir(proc))) {
-		pid_t pid = (pid_t)atoi(de->d_name);
-		if (pid <= 0) {
-			continue;
-		}
-		char path[64];
-		snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
-		char *statbuf = NULL;
-		gsize len = 0;
-		if (!g_file_get_contents(path, &statbuf, &len, NULL)) {
-			continue;
-		}
-		/* fields after the last ')': state ppid ... nice(17th) ... starttime(20th) */
-		char *rp = strrchr(statbuf, ')');
-		long nice = 0;
-		unsigned long long start = 0;
-		if (rp && sscanf(rp + 2,
-				"%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %*u %*u %*d %*d %*d %ld %*d %*d %llu",
-				&nice, &start) == 2 && nice == 19
-				&& up - (double)start / clk <= max_age) {
-			struct stat st;
-			char dir[64];
-			snprintf(dir, sizeof(dir), "/proc/%d", (int)pid);
-			if (stat(dir, &st) == 0 && st.st_uid == me) {
-				char tdir[64];
-				snprintf(tdir, sizeof(tdir), "/proc/%d/task", (int)pid);
-				DIR *tasks = opendir(tdir);
-				struct dirent *te;
-				while (tasks && (te = readdir(tasks))) {
-					int tid = atoi(te->d_name);
-					if (tid > 0) {
-						setpriority(PRIO_PROCESS, tid, 0);
-						syscall(SYS_ioprio_set, 1, tid, 2 << 13 | 4);
-					}
-				}
-				if (tasks) {
-					closedir(tasks);
-				}
-			}
-		}
-		g_free(statbuf);
-	}
-	closedir(proc);
-}
-
 static void
 launch_entry(struct entry *e)
 {
 	GError *err = NULL;
-	GSpawnChildSetupFunc setup = wait_for_shell ? lowprio_child_setup : NULL;
 	if (e->desktop_id) {
 		GDesktopAppInfo *info = g_desktop_app_info_new(e->desktop_id);
 		if (info) {
-			if (!g_desktop_app_info_launch_uris_as_manager(info, NULL, NULL,
-					G_SPAWN_SEARCH_PATH, setup, NULL, NULL, NULL, &err)) {
+			if (!g_app_info_launch(G_APP_INFO(info), NULL, NULL, &err)) {
 				wlr_log(WLR_ERROR, "session-restore: cannot launch %s: %s",
 					e->desktop_id, err->message);
 				g_error_free(err);
@@ -529,7 +432,7 @@ launch_entry(struct entry *e)
 		if (!g_spawn_async(NULL, e->argv, NULL,
 				G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL
 				| G_SPAWN_STDERR_TO_DEV_NULL,
-				setup, NULL, NULL, &err)) {
+				NULL, NULL, NULL, &err)) {
 			wlr_log(WLR_ERROR, "session-restore: cannot run %s: %s",
 				e->argv[0], err->message);
 			g_error_free(err);
@@ -546,14 +449,19 @@ launch_entry(struct entry *e)
 static int
 shell_unit_state(GDBusConnection *bus)
 {
-	int result = -1;
+	int result = 0;
+	GError *error = NULL;
 	GVariant *ret = g_dbus_connection_call_sync(bus,
 		"org.freedesktop.systemd1", "/org/freedesktop/systemd1",
 		"org.freedesktop.systemd1.Manager", "LoadUnit",
 		g_variant_new("(s)", "dms.service"), G_VARIANT_TYPE("(o)"),
-		G_DBUS_CALL_FLAGS_NONE, 200, NULL, NULL);
+		G_DBUS_CALL_FLAGS_NONE, 200, NULL, &error);
 	if (!ret) {
-		return -1;
+		char *name = g_dbus_error_get_remote_error(error);
+		bool missing = !g_strcmp0(name, "org.freedesktop.systemd1.NoSuchUnit");
+		g_free(name);
+		g_error_free(error);
+		return missing ? -1 : 0;
 	}
 	const char *path = NULL;
 	g_variant_get(ret, "(&o)", &path);
@@ -568,8 +476,8 @@ shell_unit_state(GDBusConnection *bus)
 		const char *st = g_variant_get_string(v, NULL);
 		if (!strcmp(st, "active")) {
 			result = 1;
-		} else if (!strcmp(st, "activating") || !strcmp(st, "reloading")) {
-			result = 0;
+		} else if (!strcmp(st, "failed")) {
+			result = -1;
 		}
 		g_variant_unref(v);
 		g_variant_unref(prop);
@@ -587,7 +495,7 @@ shell_is_ready(void)
 	GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &err);
 	if (!bus) {
 		g_error_free(err);
-		return true; /* cannot tell: do not wait forever */
+		return false; /* retry until the startup timeout */
 	}
 	if (!(shell_bus_name && *shell_bus_name)) {
 		int st = shell_unit_state(bus);
@@ -601,7 +509,7 @@ shell_is_ready(void)
 		"org.freedesktop.DBus", "NameHasOwner",
 		g_variant_new("(s)", name), G_VARIANT_TYPE("(b)"),
 		G_DBUS_CALL_FLAGS_NONE, 200, NULL, NULL);
-	bool ready = true;
+	bool ready = false;
 	if (ret) {
 		g_variant_get(ret, "(b)", &ready);
 		g_variant_unref(ret);
@@ -610,100 +518,33 @@ shell_is_ready(void)
 	return ready;
 }
 
-struct held_view {
-	struct wl_list link;
-	struct view *view;
-	struct wl_listener destroy;
-};
-
-static void
-held_view_free(struct held_view *h)
-{
-	wl_list_remove(&h->link);
-	wl_list_remove(&h->destroy.link);
-	free(h);
-}
-
-static void
-handle_held_destroy(struct wl_listener *listener, void *data)
-{
-	struct held_view *h = wl_container_of(listener, h, destroy);
-	held_view_free(h);
-}
-
-/* Show every window that was kept hidden while the shell was loading */
-static void
-reveal_all(void)
-{
-	revealed = true;
-	restore_normal_priority();
-	struct held_view *h, *tmp;
-	wl_list_for_each_safe(h, tmp, &held, link) {
-		if (h->view->scene_tree) {
-			wlr_scene_node_set_enabled(&h->view->scene_tree->node, true);
-			/* The map-time open animation ran while hidden: replay it */
-			if (!h->view->zoom_animation) {
-				h->view->zoom_animation = zoom_animation_start(h->view,
-					0.35, animation_curve_overshoot_in);
-			}
-		}
-		held_view_free(h);
-	}
-	cursor_update_focus();
-}
-
-/*
- * Called right after a view was mapped. While the shell is still loading
- * windows of restored apps stay hidden, so everything appears at once.
- */
-void
-session_restore_view_mapped(struct view *view)
-{
-	if (revealed || !view->restored || !view->scene_tree) {
-		return;
-	}
-	struct held_view *h = calloc(1, sizeof(*h));
-	if (!h) {
-		return;
-	}
-	h->view = view;
-	h->destroy.notify = handle_held_destroy;
-	wl_signal_add(&view->events.destroy, &h->destroy);
-	wl_list_insert(&held, &h->link);
-	wlr_scene_node_set_enabled(&view->scene_tree->node, false);
-}
-
 static int
-handle_reveal_timer(void *data)
+handle_launch_timer(void *data)
 {
 	/* Wait until the shell (panel/dock) is up, then an extra delay */
 	if (wait_for_shell && !shell_seen) {
 		if (!shell_is_ready() && waited_ms < SHELL_MAX_WAIT_MS) {
 			waited_ms += SHELL_POLL_MS;
-			wl_event_source_timer_update(reveal_timer, SHELL_POLL_MS);
+			wl_event_source_timer_update(launch_timer, SHELL_POLL_MS);
 			return 0;
 		}
 		shell_seen = true;
 		if (launch_delay_s > 0) {
-			wl_event_source_timer_update(reveal_timer,
+			wl_event_source_timer_update(launch_timer,
 				launch_delay_s * 1000);
 			return 0;
 		}
 	}
-	reveal_all();
-	return 0;
-}
-
-/* Apps are started early so they load while the shell is loading */
-static int
-handle_launch_timer(void *data)
-{
-	lowprio_since = time(NULL);
+	if (!pending_active) {
+		return 0;
+	}
+	wlr_log(WLR_INFO, "session-restore: launching saved applications");
+	wl_event_source_timer_update(expire_timer, PENDING_TIMEOUT_MS);
 	GHashTable *launched = g_hash_table_new(g_str_hash, g_str_equal);
 	struct entry *e;
 	wl_list_for_each(e, &pending, link) {
 		bool multi = list_contains(multi_list, e->app_id);
-		if (!multi && g_hash_table_contains(launched, e->app_id)) {
+		if (e->consumed || (!multi && g_hash_table_contains(launched, e->app_id))) {
 			continue;
 		}
 		g_hash_table_add(launched, e->app_id);
@@ -760,7 +601,6 @@ session_restore_view_initial_commit(struct view *view)
 		return;
 	}
 	found->consumed = true;
-	view->restored = true;
 
 	if (!wlr_box_empty(&found->geo)) {
 		wlr_xdg_toplevel_set_size(xv->xdg_surface->toplevel,
@@ -805,7 +645,6 @@ void
 session_restore_init(void)
 {
 	wl_list_init(&pending);
-	wl_list_init(&held);
 	load_config();
 	if (!enabled) {
 		return;
@@ -825,17 +664,11 @@ session_restore_init(void)
 	expire_timer = wl_event_loop_add_timer(loop, handle_expire_timer, NULL);
 	if (pending_active) {
 		launch_timer = wl_event_loop_add_timer(loop, handle_launch_timer, NULL);
-		reveal_timer = wl_event_loop_add_timer(loop, handle_reveal_timer, NULL);
-		wl_event_source_timer_update(launch_timer, LAUNCH_EARLY_MS);
 		shell_seen = !wait_for_shell;
+		waited_ms = 0;
 		int first = wait_for_shell ? SHELL_POLL_MS
 			: (launch_delay_s > 0 ? launch_delay_s * 1000 : 1);
-		wl_event_source_timer_update(reveal_timer, first);
-		/* give up on unmatched entries after everything had time to start */
-		wl_event_source_timer_update(expire_timer, SHELL_MAX_WAIT_MS
-			+ launch_delay_s * 1000 + PENDING_TIMEOUT_MS);
-	} else {
-		revealed = true;
+		wl_event_source_timer_update(launch_timer, first);
 	}
 }
 
@@ -853,14 +686,6 @@ session_restore_finish(void)
 	if (launch_timer) {
 		wl_event_source_remove(launch_timer);
 		launch_timer = NULL;
-	}
-	if (reveal_timer) {
-		wl_event_source_remove(reveal_timer);
-		reveal_timer = NULL;
-	}
-	struct held_view *hv, *hvtmp;
-	wl_list_for_each_safe(hv, hvtmp, &held, link) {
-		held_view_free(hv);
 	}
 	if (expire_timer) {
 		wl_event_source_remove(expire_timer);

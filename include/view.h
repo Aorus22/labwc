@@ -193,8 +193,6 @@ struct view {
 	enum ssd_preference ssd_preference;
 	bool shaded;
 	bool minimized;
-	/* placed by session-restore; may be held hidden until the shell loaded */
-	bool restored;
 	bool was_minimized_by_show_desktop_action;
 	enum view_axis maximized;
 	bool fullscreen;
