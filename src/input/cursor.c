@@ -376,7 +376,7 @@ process_cursor_resize(uint32_t time)
 			server.grab_box.width - new_view_geo.width;
 	}
 
-	if (rc.resize_draw_contents) {
+	if (rc.resize_draw_contents && !view_is_waydroid(view)) {
 		view_move_resize(view, new_view_geo);
 	} else {
 		resize_outlines_update(view, new_view_geo);

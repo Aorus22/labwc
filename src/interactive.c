@@ -9,6 +9,7 @@
 #include "output.h"
 #include "regions.h"
 #include "resize-indicator.h"
+#include "resize-outlines.h"
 #include "view.h"
 #include "window-rules.h"
 
@@ -369,6 +370,7 @@ interactive_cancel(struct view *view)
 	overlay_finish(&server.seat);
 
 	resize_indicator_hide(view);
+	resize_outlines_hide(view);
 
 	/* Restore keyboard/pointer focus */
 	seat_focus_override_end(&server.seat, /*restore_focus*/ true);

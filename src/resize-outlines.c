@@ -5,6 +5,7 @@
 #include "common/border.h"
 #include "common/lab-scene-rect.h"
 #include "config/rcxml.h"
+#include "labwc.h"
 #include "resize-indicator.h"
 #include "ssd.h"
 #include "theme.h"
@@ -50,13 +51,23 @@ resize_outlines_update(struct view *view, struct wlr_box new_geo)
 
 	outlines->view_geo = new_geo;
 
-	resize_indicator_update(view);
+	if (view == server.grabbed_view) {
+		resize_indicator_update(view);
+	}
+}
+
+void
+resize_outlines_hide(struct view *view)
+{
+	if (view && view->resize_outlines.rect) {
+		wlr_scene_node_set_enabled(
+			&view->resize_outlines.rect->tree->node, false);
+	}
 }
 
 void
 resize_outlines_finish(struct view *view)
 {
 	view_move_resize(view, view->resize_outlines.view_geo);
-	wlr_scene_node_set_enabled(
-		&view->resize_outlines.rect->tree->node, false);
+	resize_outlines_hide(view);
 }

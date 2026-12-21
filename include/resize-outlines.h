@@ -8,6 +8,7 @@ struct view;
 
 void resize_outlines_update(struct view *view, struct wlr_box new_geo);
 void resize_outlines_finish(struct view *view);
+void resize_outlines_hide(struct view *view);
 bool resize_outlines_enabled(struct view *view);
 
 #endif /* LABWC_RESIZE_OUTLINES_H */

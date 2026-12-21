@@ -189,12 +189,28 @@ view_has_letterbox_bg_node(struct view *view, struct wlr_scene_node *node)
 	return xdg_view->letterbox_bg && node == &xdg_view->letterbox_bg->node;
 }
 
+static void
+update_waydroid_content_clip(struct view *view)
+{
+	if (!view || view->type != LAB_XDG_SHELL_VIEW || !view->content_tree) {
+		return;
+	}
+	struct wlr_xdg_surface *xdg_surface = xdg_surface_from_view(view);
+	struct wlr_box clip = {0};
+	if (view_is_waydroid(view) && !view_is_letterboxed(view)
+			&& xdg_surface && !wlr_box_empty(&xdg_surface->geometry)) {
+		clip = xdg_surface->geometry;
+	}
+	wlr_scene_subsurface_tree_set_clip(&view->content_tree->node, &clip);
+}
+
 void
 view_update_letterbox(struct view *view)
 {
 	if (!view || view->type != LAB_XDG_SHELL_VIEW || !view->scene_tree) {
 		return;
 	}
+	update_waydroid_content_clip(view);
 	struct xdg_toplevel_view *xdg_view = xdg_toplevel_view_from_view(view);
 	bool active = view_is_letterboxed(view);
 
@@ -425,6 +441,7 @@ handle_commit(struct wl_listener *listener, void *data)
 		wlr_scene_subsurface_tree_set_clip(
 			&xdg_toplevel_view->capture_tree->node, &capture_clip);
 	}
+	update_waydroid_content_clip(view);
 
 	if (view_is_letterboxed(view)) {
 		if (wlr_box_empty(&size) && view->surface) {

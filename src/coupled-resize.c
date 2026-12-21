@@ -514,7 +514,7 @@ coupled_resize_process(double dx, double dy)
 		if (!v->mapped || v->minimized) {
 			continue;
 		}
-		if (rc.resize_draw_contents) {
+		if (rc.resize_draw_contents && !view_is_waydroid(v)) {
 			if (!box_equal(v->pending, peer->pending_geo)) {
 				view_move_resize(v, peer->pending_geo);
 			}
@@ -543,6 +543,7 @@ coupled_resize_end(void)
 {
 	struct coupled_peer *peer, *tmp;
 	wl_list_for_each_safe(peer, tmp, &state.peers, link) {
+		resize_outlines_hide(peer->view);
 		peer_remove(peer);
 	}
 	state.active = false;
