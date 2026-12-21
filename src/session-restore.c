@@ -416,6 +416,47 @@ launch_entry(struct entry *e)
 	}
 }
 
+/*
+ * DMS runs as a Type=notify unit: dms.service only turns "active" once the
+ * shell has finished loading (bar, dock, wallpaper). Owning the
+ * Notifications bus name happens much earlier, so prefer the unit state.
+ * Returns 1 = active, 0 = activating (still loading), -1 = unknown/not used.
+ */
+static int
+shell_unit_state(GDBusConnection *bus)
+{
+	int result = -1;
+	GVariant *ret = g_dbus_connection_call_sync(bus,
+		"org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+		"org.freedesktop.systemd1.Manager", "LoadUnit",
+		g_variant_new("(s)", "dms.service"), G_VARIANT_TYPE("(o)"),
+		G_DBUS_CALL_FLAGS_NONE, 200, NULL, NULL);
+	if (!ret) {
+		return -1;
+	}
+	const char *path = NULL;
+	g_variant_get(ret, "(&o)", &path);
+	GVariant *prop = g_dbus_connection_call_sync(bus,
+		"org.freedesktop.systemd1", path,
+		"org.freedesktop.DBus.Properties", "Get",
+		g_variant_new("(ss)", "org.freedesktop.systemd1.Unit", "ActiveState"),
+		G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, 200, NULL, NULL);
+	if (prop) {
+		GVariant *v = NULL;
+		g_variant_get(prop, "(v)", &v);
+		const char *st = g_variant_get_string(v, NULL);
+		if (!strcmp(st, "active")) {
+			result = 1;
+		} else if (!strcmp(st, "activating") || !strcmp(st, "reloading")) {
+			result = 0;
+		}
+		g_variant_unref(v);
+		g_variant_unref(prop);
+	}
+	g_variant_unref(ret);
+	return result;
+}
+
 static bool
 shell_is_ready(void)
 {
@@ -426,6 +467,13 @@ shell_is_ready(void)
 	if (!bus) {
 		g_error_free(err);
 		return true; /* cannot tell: do not wait forever */
+	}
+	if (!(shell_bus_name && *shell_bus_name)) {
+		int st = shell_unit_state(bus);
+		if (st >= 0) {
+			g_object_unref(bus);
+			return st == 1;
+		}
 	}
 	GVariant *ret = g_dbus_connection_call_sync(bus,
 		"org.freedesktop.DBus", "/org/freedesktop/DBus",
