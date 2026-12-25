@@ -2,6 +2,7 @@
 #ifndef LABWC_CURSOR_H
 #define LABWC_CURSOR_H
 
+#include <stdint.h>
 #include <wayland-server-protocol.h>
 #include "common/edge.h"
 #include "common/node-type.h"
@@ -27,6 +28,7 @@ enum lab_cursors {
 	LAB_CURSOR_RESIZE_S,
 	LAB_CURSOR_RESIZE_SW,
 	LAB_CURSOR_RESIZE_W,
+	LAB_CURSOR_PROGRESS,
 	LAB_CURSOR_COUNT
 };
 
@@ -72,6 +74,9 @@ struct cursor_context get_cursor_context(void);
 void cursor_set(struct seat *seat, enum lab_cursors cursor);
 
 void cursor_set_visible(struct seat *seat, bool visible);
+
+void cursor_set_launch_busy(uint32_t timeout_ms);
+void cursor_clear_launch_busy(void);
 
 /*
  * Safely store a cursor context to saved_ctx. saved_ctx is cleared when either

@@ -36,6 +36,8 @@ struct seat {
 	 */
 	enum lab_cursors server_cursor;
 	bool cursor_visible;
+	bool launch_busy;
+	struct wl_event_source *launch_busy_timer;
 	struct wlr_cursor *cursor;
 	struct wlr_xcursor_manager *xcursor_manager;
 	struct accumulated_scroll {

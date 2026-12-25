@@ -27,6 +27,7 @@
 #include "blur.h"
 #include "common/mem.h"
 #include "foreign-toplevel/foreign.h"
+#include "input/cursor.h"
 #include "labwc.h"
 #include "lock-snap.h"
 #include "output.h"
@@ -617,6 +618,26 @@ handle_request(struct action_ipc_client *client)
 		if (!animation_set_dock_icons(payload)) {
 			return client_queue_response(client, error_response,
 				sizeof(error_response) - 1);
+		}
+		return client_queue_response(client, ok_response,
+			sizeof(ok_response) - 1);
+	}
+	if (strncmp(request, "?launch-busy", 12) == 0
+			&& (request[12] == ' ' || request[12] == '\0')) {
+		const char *arg = request + 12;
+		while (*arg == ' ') {
+			arg++;
+		}
+		static const char ok_response[] = "ok\n";
+		if (strcmp(arg, "clear") == 0) {
+			cursor_clear_launch_busy();
+		} else {
+			uint32_t timeout_ms = 0;
+			if (*arg != '\0') {
+				unsigned long parsed = strtoul(arg, NULL, 10);
+				timeout_ms = (uint32_t)parsed;
+			}
+			cursor_set_launch_busy(timeout_ms);
 		}
 		return client_queue_response(client, ok_response,
 			sizeof(ok_response) - 1);

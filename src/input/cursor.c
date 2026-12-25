@@ -65,7 +65,8 @@ static const char * const cursors_xdg[] = {
 	"se-resize",
 	"s-resize",
 	"sw-resize",
-	"w-resize"
+	"w-resize",
+	"progress"
 };
 
 /* XCursor fallbacks */
@@ -80,7 +81,8 @@ static const char * const cursors_x11[] = {
 	"bottom_right_corner",
 	"bottom_side",
 	"bottom_left_corner",
-	"left_side"
+	"left_side",
+	"left_ptr_watch"
 };
 
 static_assert(
@@ -153,8 +155,8 @@ handle_request_set_cursor(struct wl_listener *listener, void *data)
 {
 	struct seat *seat = wl_container_of(listener, seat, request_set_cursor);
 
-	if (server.input_mode != LAB_INPUT_STATE_PASSTHROUGH) {
-		/* Prevent setting a cursor image when moving or resizing */
+	if (server.input_mode != LAB_INPUT_STATE_PASSTHROUGH || seat->launch_busy) {
+		/* Prevent setting a cursor image when moving, resizing, or launching */
 		return;
 	}
 
@@ -212,8 +214,8 @@ handle_request_set_shape(struct wl_listener *listener, void *data)
 	struct seat *seat = wl_container_of(listener, seat, request_set_shape);
 	struct wlr_seat_client *focused_client = seat->wlr_seat->pointer_state.focused_client;
 
-	/* Prevent setting a cursor image when moving or resizing */
-	if (server.input_mode != LAB_INPUT_STATE_PASSTHROUGH) {
+	/* Prevent setting a cursor image when moving, resizing, or launching */
+	if (server.input_mode != LAB_INPUT_STATE_PASSTHROUGH || seat->launch_busy) {
 		return;
 	}
 
@@ -383,10 +385,77 @@ process_cursor_resize(uint32_t time)
 	}
 }
 
+static int
+handle_launch_busy_timeout(void *data)
+{
+	(void)data;
+	cursor_clear_launch_busy();
+	return 0;
+}
+
+void
+cursor_set_launch_busy(uint32_t timeout_ms)
+{
+	struct seat *seat = &server.seat;
+	if (timeout_ms == 0) {
+		timeout_ms = 7000;
+	} else if (timeout_ms > 15000) {
+		timeout_ms = 15000;
+	}
+
+	if (!seat->launch_busy_timer) {
+		seat->launch_busy_timer = wl_event_loop_add_timer(
+			server.wl_event_loop, handle_launch_busy_timeout, seat);
+	}
+	if (seat->launch_busy_timer) {
+		wl_event_source_timer_update(seat->launch_busy_timer, (int)timeout_ms);
+	}
+
+	seat->launch_busy = true;
+	if (seat->cursor_visible && server.input_mode == LAB_INPUT_STATE_PASSTHROUGH) {
+		wlr_cursor_unset_image(seat->cursor);
+		wlr_cursor_set_xcursor(seat->cursor, seat->xcursor_manager,
+			cursor_names[LAB_CURSOR_PROGRESS]);
+		seat->server_cursor = LAB_CURSOR_PROGRESS;
+	}
+}
+
+void
+cursor_clear_launch_busy(void)
+{
+	struct seat *seat = &server.seat;
+	if (!seat->launch_busy) {
+		return;
+	}
+
+	seat->launch_busy = false;
+	if (seat->launch_busy_timer) {
+		wl_event_source_timer_update(seat->launch_busy_timer, 0);
+	}
+
+	if (!seat->cursor_visible || server.input_mode != LAB_INPUT_STATE_PASSTHROUGH) {
+		return;
+	}
+
+	if (seat->wlr_seat->pointer_state.focused_surface) {
+		seat->server_cursor = LAB_CURSOR_DEFAULT;
+		wlr_cursor_set_xcursor(seat->cursor, seat->xcursor_manager, "");
+		wlr_seat_pointer_clear_focus(seat->wlr_seat);
+		cursor_update_focus();
+	} else {
+		seat->server_cursor = LAB_CURSOR_CLIENT;
+		cursor_update_focus();
+	}
+}
+
 void
 cursor_set(struct seat *seat, enum lab_cursors cursor)
 {
 	assert(cursor > LAB_CURSOR_CLIENT && cursor < LAB_CURSOR_COUNT);
+
+	if (seat->launch_busy && server.input_mode == LAB_INPUT_STATE_PASSTHROUGH) {
+		cursor = LAB_CURSOR_PROGRESS;
+	}
 
 	/* Prevent setting the same cursor image twice */
 	if (seat->server_cursor == cursor) {
@@ -419,6 +488,10 @@ cursor_update_image(struct seat *seat)
 	if (!seat->cursor_visible) {
 		wlr_cursor_unset_image(seat->cursor);
 		return;
+	}
+
+	if (seat->launch_busy && server.input_mode == LAB_INPUT_STATE_PASSTHROUGH) {
+		cursor = LAB_CURSOR_PROGRESS;
 	}
 
 	if (cursor == LAB_CURSOR_CLIENT) {
@@ -1676,6 +1749,11 @@ cursor_init(struct seat *seat)
 
 void cursor_finish(struct seat *seat)
 {
+	if (seat->launch_busy_timer) {
+		wl_event_source_remove(seat->launch_busy_timer);
+		seat->launch_busy_timer = NULL;
+	}
+
 	wl_list_remove(&seat->on_cursor.motion.link);
 	wl_list_remove(&seat->on_cursor.motion_absolute.link);
 	wl_list_remove(&seat->on_cursor.button.link);

@@ -4,6 +4,7 @@
 #include "animation.h"
 #include "coupled-resize.h"
 #include "foreign-toplevel/foreign.h"
+#include "input/cursor.h"
 #include "labwc.h"
 #include "lock-snap.h"
 #include "view.h"
@@ -23,6 +24,7 @@ view_impl_map(struct view *view)
 	}
 
 	if (!view->been_mapped) {
+		cursor_clear_launch_busy();
 		window_rules_apply(view, LAB_WINDOW_RULE_EVENT_ON_FIRST_MAP);
 		lock_snap_on_first_map(view);
 		view->zoom_animation =
