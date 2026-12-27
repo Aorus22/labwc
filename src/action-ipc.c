@@ -31,6 +31,7 @@
 #include "labwc.h"
 #include "lock-snap.h"
 #include "output.h"
+#include "shortcuts-inhibit.h"
 #include "view.h"
 #include "workspaces.h"
 
@@ -653,6 +654,16 @@ handle_request(struct action_ipc_client *client)
 	if (strncmp(request, "?actions", 8) == 0) {
 		static const char response[] = "showdesktop\n";
 		return client_queue_response(client, response, sizeof(response) - 1);
+	}
+	if (strncmp(request, "?shortcuts-inhibited", 20) == 0) {
+		/*
+		 * For helpers which read keys from evdev and thus can't see
+		 * that keybinds are currently left to the focused surface
+		 * (VM, remote desktop, Lan Mouse, ToggleKeybinds).
+		 */
+		bool inhibited = shortcuts_inhibit_is_active()
+			|| (server.active_view && server.active_view->inhibits_keybinds);
+		return client_queue_response(client, inhibited ? "1\n" : "0\n", 2);
 	}
 	if (strncmp(request, "?active-window", 14) == 0) {
 		struct view *view = server.active_view;
