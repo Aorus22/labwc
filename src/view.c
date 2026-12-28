@@ -1354,6 +1354,32 @@ view_apply_natural_geometry(struct view *view)
 	view_move_resize(view, geometry);
 }
 
+void
+view_place_restored(struct view *view)
+{
+	assert(view);
+	if (!view_is_floating(view) || wlr_box_empty(&view->pending)) {
+		return;
+	}
+
+	/* The saved position may be on another output than the cursor */
+	view_discover_output(view, &view->pending);
+	if (!output_is_usable(view->output)) {
+		return;
+	}
+
+	view_constrain_size_to_that_of_usable_area(view);
+
+	struct wlr_box geometry = view->pending;
+	if (adjust_floating_geometry(view, &geometry,
+			/* midpoint_visibility */ true)) {
+		view_move_resize(view, geometry);
+	}
+
+	/* Needed by view_adjust_for_layout_change() */
+	view_save_last_placement(view);
+}
+
 struct wlr_box
 view_get_region_snap_box(struct view *view, struct region *region)
 {

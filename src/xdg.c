@@ -1188,6 +1188,9 @@ handle_map(struct wl_listener *listener, void *data)
 			view->pending.width = xdg_surface->geometry.width;
 			view->pending.height = xdg_surface->geometry.height;
 			set_initial_position(view);
+		} else {
+			/* Geometry was restored before the view got mapped */
+			view_place_restored(view);
 		}
 
 		/*

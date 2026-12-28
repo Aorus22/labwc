@@ -542,6 +542,17 @@ void view_store_natural_geometry(struct view *view);
 void view_apply_natural_geometry(struct view *view);
 
 /**
+ * view_place_restored - settle a floating view whose geometry was restored
+ * from a previous session
+ *
+ * The saved position is kept as long as the titlebar is reachable. Otherwise
+ * (e.g. the titlebar would end up below a panel, or the output got smaller)
+ * the view is moved into the usable area. Must be called once the SSD margins
+ * are known, i.e. not before the view is being mapped.
+ */
+void view_place_restored(struct view *view);
+
+/**
  * view_effective_height - effective height of view, with respect to shaded state
  * @view: view for which effective height is desired
  * @use_pending: if false, report current height; otherwise, report pending height
