@@ -14,6 +14,7 @@
 #include "common/macros.h"
 #include "common/mem.h"
 #include "common/scene-helpers.h"
+#include "common/string-helpers.h"
 #include "config/rcxml.h"
 #include "config/session.h"
 #include "foreign-toplevel/foreign.h"
@@ -1097,6 +1098,22 @@ handle_xwm_ready(struct wl_listener *listener, void *data)
 void
 xwayland_server_init(struct wlr_compositor *compositor)
 {
+	/*
+	 * Leave X11 clients to an external server such as xwayland-satellite.
+	 * This has its own variable because the backend would take DISPLAY as
+	 * a request to run nested in X11. It is not passed on, so that another
+	 * labwc started from this session doesn't end up on the same server.
+	 */
+	const char *external = getenv("LABWC_XWAYLAND_DISPLAY");
+	if (!string_null_or_empty(external)) {
+		wlr_log(WLR_INFO, "using external X server on display %s", external);
+		if (setenv("DISPLAY", external, true) < 0) {
+			wlr_log_errno(WLR_ERROR, "unable to set DISPLAY for xwayland");
+		}
+		unsetenv("LABWC_XWAYLAND_DISPLAY");
+		return;
+	}
+
 	server.xwayland =
 		wlr_xwayland_create(server.wl_display,
 			compositor, /* lazy */ !rc.xwayland_persistence);

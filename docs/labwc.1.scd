@@ -126,6 +126,11 @@ this is accomplished by setting the session variables to empty strings. For
 systemd, the command `systemctl --user unset-environment` will be invoked to
 actually remove the variables from the activation environment.
 
+Setting `LABWC_XWAYLAND_DISPLAY` (for example to `:7`, in the *environment* file)
+leaves X11 clients to an external X server on that display, such as
+xwayland-satellite. Labwc then sets `DISPLAY` to this value and does not start
+its own XWayland server. The external server has to be started separately.
+
 A systemd user unit named `labwc-session.target` is also shipped alongside
 the compositor for users who want to integrate labwc with systemd. It binds
 to the standard `graphical-session.target`, so systemd user services can

@@ -139,6 +139,10 @@ handle_sighup(int signal, void *data)
 {
 	keyboard_cancel_all_keybind_repeats(&server.seat);
 	session_environment_init();
+#if HAVE_XWAYLAND
+	/* Only read on startup, see xwayland_server_init() */
+	unsetenv("LABWC_XWAYLAND_DISPLAY");
+#endif
 	reload_config_and_theme();
 	output_virtual_update_fallback();
 	return 0;
