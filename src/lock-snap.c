@@ -13,17 +13,6 @@
 #include "workspaces.h"
 
 static bool
-is_shell_utility_view(struct view *view)
-{
-	if (!view->app_id) {
-		return false;
-	}
-	return strcmp(view->app_id, "org.quickshell") == 0
-		|| strcmp(view->app_id, "com.danklinux.dms") == 0
-		|| strncmp(view->app_id, "dev.duxlabs.shell", 17) == 0;
-}
-
-static bool
 view_is_auto_snap_eligible(struct view *view, bool require_mapped,
 		bool check_untiled)
 {
@@ -52,10 +41,8 @@ view_is_auto_snap_eligible(struct view *view, bool require_mapped,
 	}
 	if (window_rules_get_property(view, "fixedPosition") == LAB_PROP_TRUE
 			|| window_rules_get_property(view, "skipTaskbar") == LAB_PROP_TRUE
+			|| window_rules_get_property(view, "autoSnap") == LAB_PROP_FALSE
 			|| view_has_strut_partial(view)) {
-		return false;
-	}
-	if (is_shell_utility_view(view)) {
 		return false;
 	}
 	return true;

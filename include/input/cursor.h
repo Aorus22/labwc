@@ -67,6 +67,13 @@ struct cursor_context_saved {
 struct cursor_context get_cursor_context(void);
 
 /**
+ * cursor_run_title_menu_binds - what a right-click on the title of view does
+ *
+ * For clients which draw their own titlebar and ask for the window menu.
+ */
+void cursor_run_title_menu_binds(struct view *view);
+
+/**
  * cursor_set - set cursor icon
  * @seat - current seat
  * @cursor - name of cursor, for example LAB_CURSOR_DEFAULT or LAB_CURSOR_GRAB

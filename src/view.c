@@ -4,9 +4,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/socket.h>
-#include <sys/un.h>
-#include <unistd.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_keyboard_group.h>
 #include <wlr/types/wlr_output_layout.h>
@@ -14,6 +11,7 @@
 #include <wlr/types/wlr_security_context_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include "action.h"
+#include "action-ipc.h"
 #include "animation.h"
 #include "buffer.h"
 #include "common/box.h"
@@ -40,6 +38,7 @@
 #include "snap.h"
 #include "ssd.h"
 #include "theme.h"
+#include "waydroid.h"
 #include "window-rules.h"
 #include "wlr/util/log.h"
 #include "workspaces.h"
@@ -463,6 +462,7 @@ view_discover_output(struct view *view, struct wlr_box *geometry)
 
 	if (output && output != view->output) {
 		view->output = output;
+		action_ipc_state_changed();
 		return true;
 	}
 
@@ -502,6 +502,7 @@ view_set_output(struct view *view, struct output *output)
 		return;
 	}
 	view->output = output;
+	action_ipc_state_changed();
 	/* Show fullscreen views above top-layer */
 	if (view->fullscreen) {
 		desktop_update_top_layer_visibility();
@@ -572,7 +573,7 @@ view_update_round_corners(struct view *view)
 		&& !view->fullscreen
 		&& view->maximized == VIEW_AXIS_NONE
 		&& view_is_floating(view)
-		&& !view_is_waydroid(view)
+		&& !waydroid_is_view(view)
 		&& !rc.paper.enabled
 		&& rc.corner_radius > 0;
 	if (round) {
@@ -906,6 +907,7 @@ _minimize(struct view *view, bool minimized, bool *need_refocus)
 
 	view->minimized = minimized;
 	wl_signal_emit_mutable(&view->events.minimized, NULL);
+	action_ipc_state_changed();
 	if (minimized) {
 		view->animation_finished.notify = finish_animation;
 		struct animation *animation =
@@ -1874,6 +1876,7 @@ view_toggle_visible_on_all_workspaces(struct view *view)
 {
 	assert(view);
 	view->visible_on_all_workspaces = !view->visible_on_all_workspaces;
+	action_ipc_state_changed();
 	ssd_update_geometry(view->ssd);
 }
 
@@ -1888,6 +1891,7 @@ view_move_to_workspace(struct view *view, struct workspace *workspace)
 		wlr_scene_node_reparent(&view->scene_tree->node,
 			workspace->view_trees[view->layer]);
 		lock_snap_on_workspace_change(view, old_workspace);
+		action_ipc_state_changed();
 	}
 }
 
@@ -2073,6 +2077,7 @@ view_adjust_for_layout_change(struct view *view)
 		new_geo.x += output->scene_output->x;
 		new_geo.y += output->scene_output->y;
 		view->output = output;
+		action_ipc_state_changed();
 	} else {
 		/*
 		 * Otherwise, evacuate the view to another output. Use the last
@@ -2113,6 +2118,7 @@ view_on_output_destroy(struct view *view)
 {
 	assert(view);
 	view->output = NULL;
+	action_ipc_state_changed();
 }
 
 static int
@@ -2604,47 +2610,7 @@ view_set_title(struct view *view, const char *title)
 
 	ssd_update_title(view->ssd);
 	wl_signal_emit_mutable(&view->events.new_title, NULL);
-}
-
-bool
-view_is_waydroid_app(const struct view *view)
-{
-	return view && view->app_id && !strncmp(view->app_id, "waydroid.", 9);
-}
-
-bool
-view_is_waydroid(const struct view *view)
-{
-	return view_is_waydroid_app(view)
-		|| (view && view->app_id && !strcmp(view->app_id, "Waydroid"));
-}
-
-void
-view_notify_waydroid_mode(const struct view *view)
-{
-	if (!view_is_waydroid(view)) {
-		return;
-	}
-	const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
-	if (!runtime_dir || !*runtime_dir) {
-		return;
-	}
-
-	struct sockaddr_un addr = { .sun_family = AF_UNIX };
-	int n = snprintf(addr.sun_path, sizeof(addr.sun_path),
-		"%s/waydroid-tray.sock", runtime_dir);
-	if (n <= 0 || (size_t)n >= sizeof(addr.sun_path)) {
-		return;
-	}
-
-	int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-	if (fd < 0) {
-		return;
-	}
-	const char *msg = view_is_waydroid_app(view) ? "app" : "full";
-	(void)sendto(fd, msg, strlen(msg), MSG_DONTWAIT,
-		(struct sockaddr *)&addr, sizeof(addr));
-	close(fd);
+	action_ipc_title_changed();
 }
 
 void
@@ -2658,18 +2624,17 @@ view_set_app_id(struct view *view, const char *app_id)
 	if (!strcmp(view->app_id, app_id)) {
 		return;
 	}
-	bool was_waydroid_app = view_is_waydroid_app(view);
+	bool was_waydroid_app = waydroid_is_app(view);
 	xstrdup_replace(view->app_id, app_id);
-	bool now_waydroid_app = view_is_waydroid_app(view);
-
-	if (was_waydroid_app != now_waydroid_app) {
+	if (was_waydroid_app != waydroid_is_app(view)) {
 		view_reload_ssd(view);
 	}
 	if (view->mapped && view == server.active_view) {
-		view_notify_waydroid_mode(view);
+		waydroid_view_focused(view);
 	}
 
 	wl_signal_emit_mutable(&view->events.new_app_id, NULL);
+	action_ipc_state_changed();
 }
 
 void
@@ -2896,6 +2861,7 @@ view_destroy(struct view *view)
 
 	if (server.active_view == view) {
 		server.active_view = NULL;
+		action_ipc_state_changed();
 	}
 
 	if (server.pending_auto_raise_view == view) {

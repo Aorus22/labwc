@@ -38,6 +38,7 @@
 #include "theme.h"
 #include "translate.h"
 #include "view.h"
+#include "waydroid.h"
 #include "workspaces.h"
 
 enum action_arg_type {
@@ -556,12 +557,28 @@ cleanup:
 }
 
 static enum action_type
-action_type_from_str(const char *action_name)
+find_action_type(const char *action_name)
 {
 	for (size_t i = 1; action_names[i]; i++) {
 		if (!strcasecmp(action_name, action_names[i])) {
 			return i;
 		}
+	}
+	return ACTION_TYPE_INVALID;
+}
+
+bool
+action_exists(const char *action_name)
+{
+	return find_action_type(action_name) != ACTION_TYPE_INVALID;
+}
+
+static enum action_type
+action_type_from_str(const char *action_name)
+{
+	enum action_type type = find_action_type(action_name);
+	if (type != ACTION_TYPE_INVALID) {
+		return type;
 	}
 	nag_log(WLR_ERROR, "Invalid action: %s", action_name);
 	return ACTION_TYPE_INVALID;
@@ -1612,26 +1629,7 @@ run_action(struct view *view, struct action *action,
 		cursor_set_visible(&server.seat, false);
 		break;
 	case ACTION_TYPE_WAYDROID_BACK:
-		if (view && view->surface) {
-			desktop_focus_view(view, /*raise*/ true);
-			struct wlr_keyboard *kb = server.seat.keyboard_group
-				? &server.seat.keyboard_group->keyboard
-				: wlr_seat_get_keyboard(server.seat.wlr_seat);
-			if (kb) {
-				struct timespec ts = {0};
-				clock_gettime(CLOCK_MONOTONIC, &ts);
-				uint32_t msec = (uint32_t)(
-					(uint64_t)ts.tv_sec * 1000
-					+ (uint64_t)ts.tv_nsec / 1000000);
-				wlr_seat_set_keyboard(server.seat.wlr_seat, kb);
-				wlr_seat_keyboard_notify_key(
-					server.seat.wlr_seat, msec, KEY_BACK,
-					WL_KEYBOARD_KEY_STATE_PRESSED);
-				wlr_seat_keyboard_notify_key(
-					server.seat.wlr_seat, msec + 1, KEY_BACK,
-					WL_KEYBOARD_KEY_STATE_RELEASED);
-			}
-		}
+		waydroid_go_back(view);
 		break;
 	case ACTION_TYPE_DEBUG_TOGGLE_KEY_STATE_INDICATOR:
 		key_state_indicator_toggle();

@@ -1551,6 +1551,12 @@ situation.
 	Note: X11 window always-on-top requests are disallowed by default.
 	This window rule offers a means of allowing it.
 
+*<windowRules><windowRule autoSnap="">* [yes|no|default]
+	While a window is locked to the left or right half of the screen, other
+	windows are placed in the remaining half. *autoSnap="no"* leaves
+	matching windows where they are, which suits the dialogs of a desktop
+	shell.
+
 *<windowRules><windowRule fixedPosition="">* [yes|no|default]
 	*fixedPosition* disallows interactive move/resize and prevents
 	re-positioning in response to changes in reserved output space, which

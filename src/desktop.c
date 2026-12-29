@@ -19,6 +19,7 @@
 #include "show-desktop.h"
 #include "ssd.h"
 #include "view.h"
+#include "waydroid.h"
 #include "workspace-transition.h"
 #include "workspaces.h"
 
@@ -173,9 +174,7 @@ desktop_focus_view_internal(struct view *view, bool raise, bool allow_delay)
 	 */
 	struct view *dialog = view_get_modal_dialog(view);
 	set_or_offer_focus(dialog ? dialog : view);
-	if (view_is_waydroid(view)) {
-		view_notify_waydroid_mode(view);
-	}
+	waydroid_view_focused(view);
 
 	show_desktop_reset();
 }

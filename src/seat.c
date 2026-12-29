@@ -16,6 +16,7 @@
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
 #include "common/macros.h"
+#include "action-ipc.h"
 #include "common/mem.h"
 #include "config/libinput.h"
 #include "config/rcxml.h"
@@ -684,6 +685,7 @@ handle_focus_change(struct wl_listener *listener, void *data)
 			tablet_pad_enter_surface(seat, surface);
 		}
 		server.active_view = view;
+		action_ipc_state_changed();
 	}
 }
 

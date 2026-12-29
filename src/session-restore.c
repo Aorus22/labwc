@@ -41,6 +41,7 @@ static bool enabled = true;
 static bool wait_for_shell = true;
 static int launch_delay_s;
 static char *shell_bus_name;
+static char *shell_unit;
 static int waited_ms;
 static bool shell_seen;
 static char **exclude_list;
@@ -75,61 +76,6 @@ list_contains(char **list, const char *s)
 	return false;
 }
 
-/*
- * Minimal lookup of a scalar value in a flat JSON object (the DMS
- * settings.json). Returns a newly allocated token or NULL.
- */
-static char *
-json_scalar(const char *json, const char *key)
-{
-	char *needle = g_strdup_printf("\"%s\"", key);
-	const char *p = strstr(json, needle);
-	g_free(needle);
-	if (!p) {
-		return NULL;
-	}
-	p = strchr(p, ':');
-	if (!p) {
-		return NULL;
-	}
-	p++;
-	while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') {
-		p++;
-	}
-	const char *end = p;
-	while (*end && *end != ',' && *end != '}' && *end != '\n'
-			&& *end != ' ' && *end != '\r') {
-		end++;
-	}
-	return end > p ? g_strndup(p, end - p) : NULL;
-}
-
-/* Settings from the DMS settings UI take precedence over the ini */
-static void
-load_dms_settings(void)
-{
-	char *path = g_build_filename(g_get_user_config_dir(), "dms",
-		"settings.json", NULL);
-	char *json = NULL;
-	if (g_file_get_contents(path, &json, NULL, NULL)) {
-		char *v;
-		if ((v = json_scalar(json, "labwcSessionRestoreEnabled"))) {
-			enabled = !strcmp(v, "true");
-			g_free(v);
-		}
-		if ((v = json_scalar(json, "labwcSessionRestoreWaitForShell"))) {
-			wait_for_shell = !strcmp(v, "true");
-			g_free(v);
-		}
-		if ((v = json_scalar(json, "labwcSessionRestoreDelay"))) {
-			launch_delay_s = atoi(v);
-			g_free(v);
-		}
-	}
-	g_free(json);
-	g_free(path);
-}
-
 static void
 load_config(void)
 {
@@ -161,7 +107,7 @@ load_config(void)
 		g_error_free(e2);
 	}
 	shell_bus_name = g_key_file_get_string(config, "general", "shell_bus_name", NULL);
-	load_dms_settings();
+	shell_unit = g_key_file_get_string(config, "general", "shell_unit", NULL);
 	exclude_list = g_key_file_get_string_list(config, "general", "exclude", NULL, NULL);
 	multi_list = g_key_file_get_string_list(config, "general", "multi", NULL, NULL);
 	if (!multi_list) {
@@ -441,9 +387,9 @@ launch_entry(struct entry *e)
 }
 
 /*
- * DMS runs as a Type=notify unit: dms.service only turns "active" once the
- * shell has finished loading (bar, dock, wallpaper). Owning the
- * Notifications bus name happens much earlier, so prefer the unit state.
+ * A shell that runs as a Type=notify unit only turns "active" once it has
+ * finished loading (bar, dock, wallpaper). Owning a bus name happens much
+ * earlier, so prefer the unit state when shell_unit is configured.
  * Returns 1 = active, 0 = activating (still loading), -1 = unknown/not used.
  */
 static int
@@ -454,7 +400,7 @@ shell_unit_state(GDBusConnection *bus)
 	GVariant *ret = g_dbus_connection_call_sync(bus,
 		"org.freedesktop.systemd1", "/org/freedesktop/systemd1",
 		"org.freedesktop.systemd1.Manager", "LoadUnit",
-		g_variant_new("(s)", "dms.service"), G_VARIANT_TYPE("(o)"),
+		g_variant_new("(s)", shell_unit), G_VARIANT_TYPE("(o)"),
 		G_DBUS_CALL_FLAGS_NONE, 200, NULL, &error);
 	if (!ret) {
 		char *name = g_dbus_error_get_remote_error(error);
@@ -497,7 +443,7 @@ shell_is_ready(void)
 		g_error_free(err);
 		return false; /* retry until the startup timeout */
 	}
-	if (!(shell_bus_name && *shell_bus_name)) {
+	if (shell_unit && *shell_unit) {
 		int st = shell_unit_state(bus);
 		if (st >= 0) {
 			g_object_unref(bus);
@@ -696,6 +642,7 @@ session_restore_finish(void)
 		entry_destroy(e);
 	}
 	g_free(shell_bus_name);
+	g_free(shell_unit);
 	g_strfreev(exclude_list);
 	g_strfreev(multi_list);
 	if (config) {

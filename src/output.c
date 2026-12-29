@@ -24,6 +24,7 @@
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/util/log.h>
+#include "action-ipc.h"
 #include "common/macros.h"
 #include "common/mem.h"
 #include "common/scene-helpers.h"
@@ -308,6 +309,7 @@ handle_output_destroy(struct wl_listener *listener, void *data)
 	}
 
 	wl_list_remove(&output->link);
+	action_ipc_state_changed();
 	wl_list_remove(&output->frame.link);
 	wl_list_remove(&output->destroy.link);
 	wl_list_remove(&output->request_state.link);
@@ -701,6 +703,7 @@ handle_new_output(struct wl_listener *listener, void *data)
 	output_state_init(output);
 
 	wl_list_insert(&server.outputs, &output->link);
+	action_ipc_state_changed();
 
 	output->destroy.notify = handle_output_destroy;
 	wl_signal_add(&wlr_output->events.destroy, &output->destroy);

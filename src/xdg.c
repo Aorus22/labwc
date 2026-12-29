@@ -19,10 +19,10 @@
 #include "common/macros.h"
 #include "common/mem.h"
 #include "common/scene-helpers.h"
-#include "common/spawn.h"
 #include "config/rcxml.h"
 #include "decorations.h"
 #include "foreign-toplevel/foreign.h"
+#include "input/cursor.h"
 #include "labwc.h"
 #include "menu/menu.h"
 #include "node.h"
@@ -32,6 +32,7 @@
 #include "snap-constraints.h"
 #include "view.h"
 #include "view-impl-common.h"
+#include "waydroid.h"
 #include "window-rules.h"
 #include "workspaces.h"
 
@@ -211,14 +212,14 @@ view_has_letterbox_bg_node(struct view *view, struct wlr_scene_node *node)
 }
 
 static void
-update_waydroid_content_clip(struct view *view)
+update_content_clip(struct view *view)
 {
 	if (!view || view->type != LAB_XDG_SHELL_VIEW || !view->content_tree) {
 		return;
 	}
 	struct wlr_xdg_surface *xdg_surface = xdg_surface_from_view(view);
 	struct wlr_box clip = {0};
-	if (view_is_waydroid(view) && !view_is_letterboxed(view)
+	if (waydroid_is_view(view) && !view_is_letterboxed(view)
 			&& xdg_surface && !wlr_box_empty(&xdg_surface->geometry)) {
 		clip = xdg_surface->geometry;
 	}
@@ -235,7 +236,7 @@ view_update_letterbox(struct view *view)
 	if (!view || view->type != LAB_XDG_SHELL_VIEW || !view->scene_tree) {
 		return;
 	}
-	update_waydroid_content_clip(view);
+	update_content_clip(view);
 	struct xdg_toplevel_view *xdg_view = xdg_toplevel_view_from_view(view);
 	bool active = view_is_letterboxed(view);
 
@@ -505,7 +506,7 @@ handle_commit(struct wl_listener *listener, void *data)
 		wlr_scene_subsurface_tree_set_clip(
 			&xdg_toplevel_view->capture_tree->node, &capture_clip);
 	}
-	update_waydroid_content_clip(view);
+	update_content_clip(view);
 
 	if (view_is_letterboxed(view)) {
 		if (wlr_box_empty(&size) && view->surface) {
@@ -821,29 +822,13 @@ handle_request_fullscreen(struct wl_listener *listener, void *data)
 static void
 handle_request_show_window_menu(struct wl_listener *listener, void *data)
 {
-	(void)data;
 	struct xdg_toplevel_view *xdg_toplevel_view = wl_container_of(
 		listener, xdg_toplevel_view, request_show_window_menu);
 	struct view *view = &xdg_toplevel_view->base;
 	if (view != server.active_view) {
 		desktop_focus_view(view, /*raise*/ true);
 	}
-
-	/* CSD clients request a window menu through xdg-shell; unlike SSD,
-	 * this request does not go through the rc.xml Title mouse context.
-	 * Route it through the same DMS helper so its IPC and native-menu
-	 * fallback are used consistently. */
-	const char *home = getenv("HOME");
-	if (home && *home) {
-		char path[PATH_MAX];
-		int n = snprintf(path, sizeof(path),
-			"%s/.local/bin/aorus-labwc-windowmenu", home);
-		if (n > 0 && (size_t)n < sizeof(path) && access(path, X_OK) == 0) {
-			spawn_async_no_shell(path);
-			return;
-		}
-	}
-	spawn_async_no_shell("aorus-labwc-windowmenu");
+	cursor_run_title_menu_binds(view);
 }
 
 static void

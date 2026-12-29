@@ -21,6 +21,7 @@ struct action {
 	struct wl_list args;  /* struct action_arg.link */
 };
 
+bool action_exists(const char *action_name);
 struct action *action_create(const char *action_name);
 
 const char *action_get_str(struct action *action, const char *key,

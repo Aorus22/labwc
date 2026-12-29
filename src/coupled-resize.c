@@ -15,6 +15,7 @@
 #include "resize-outlines.h"
 #include "ssd.h"
 #include "view.h"
+#include "waydroid.h"
 #include "workspace-transition.h"
 
 #define COUPLED_GAP_TOLERANCE 8
@@ -514,7 +515,7 @@ coupled_resize_process(double dx, double dy)
 		if (!v->mapped || v->minimized) {
 			continue;
 		}
-		if (rc.resize_draw_contents && !view_is_waydroid(v)) {
+		if (rc.resize_draw_contents && !waydroid_is_view(v)) {
 			if (!box_equal(v->pending, peer->pending_geo)) {
 				view_move_resize(v, peer->pending_geo);
 			}

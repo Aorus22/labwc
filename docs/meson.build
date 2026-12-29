@@ -8,6 +8,7 @@ if scdoc.found()
     'labwc-menu.5',
     'labwc-theme.5',
     'labwc-philosophy.7',
+    'labwc-ipc.7',
     'labnag.1',
   ]
   foreach manpage : manpages

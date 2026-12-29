@@ -12,6 +12,7 @@
 #include <wlr/types/wlr_ext_workspace_v1.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_scene.h>
+#include "action-ipc.h"
 #include "buffer.h"
 #include "common/font.h"
 #include "common/graphic-helpers.h"
@@ -527,6 +528,7 @@ workspaces_switch_to_internal(struct workspace *target, bool update_focus,
 
 	/* Make sure new views will spawn on the new workspace */
 	server.workspaces.current = target;
+	action_ipc_state_changed();
 
 	struct view *grabbed_view = server.grabbed_view;
 	if (grabbed_view) {
@@ -770,6 +772,7 @@ destroy_workspace(struct workspace *workspace)
 void
 workspaces_reconfigure(void)
 {
+	action_ipc_state_changed();
 	workspaces_swipe_cancel();
 	/*
 	 * Compare actual workspace list with the new desired configuration to:

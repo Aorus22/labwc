@@ -437,6 +437,8 @@ fill_window_rule(xmlNode *node)
 			set_property(content, &window_rule->fixed_position);
 		} else if (!strcasecmp(key, "allowAlwaysOnTop")) {
 			set_property(content, &window_rule->allow_always_on_top);
+		} else if (!strcasecmp(key, "autoSnap")) {
+			set_property(content, &window_rule->auto_snap);
 		}
 	}
 
@@ -1873,6 +1875,18 @@ rcxml_init(void)
 		wl_list_init(&rc.window_switcher.osd.fields);
 		wl_list_init(&rc.window_rules);
 		wl_list_init(&rc.touch_configs);
+
+		/* Kept across Reconfigure, because the action socket sets them too */
+		rc.paper.roughness = 5.0f;
+		rc.rain.intensity = 0.85f;
+		rc.rain.drop_size = 13.0f;
+		rc.rain.drop_speed = 1.0f;
+		rc.rain.blur_strength = 0.58f;
+		rc.snow.intensity = 0.75f;
+		rc.snow.flake_size = 6.0f;
+		rc.snow.fall_speed = 1.0f;
+		rc.snow.frost_strength = 0.65f;
+		rc.snow.snow_cap_height = 8.0f;
 	}
 	has_run = true;
 

@@ -118,6 +118,10 @@ window_rules_get_property(struct view *view, const char *property)
 					&& !strcasecmp(property, "allowAlwaysOnTop")) {
 				return rule->allow_always_on_top;
 			}
+			if (rule->auto_snap
+					&& !strcasecmp(property, "autoSnap")) {
+				return rule->auto_snap;
+			}
 		}
 	}
 	return LAB_PROP_UNSPECIFIED;

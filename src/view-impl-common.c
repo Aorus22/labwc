@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* view-impl-common.c: common code for shell view->impl functions */
 #include "view-impl-common.h"
+#include "action-ipc.h"
 #include "animation.h"
 #include "coupled-resize.h"
 #include "foreign-toplevel/foreign.h"
@@ -8,20 +9,20 @@
 #include "labwc.h"
 #include "lock-snap.h"
 #include "view.h"
+#include "waydroid.h"
 #include "window-rules.h"
 
 void
 view_impl_map(struct view *view)
 {
+	action_ipc_state_changed();
 	view_update_visibility(view);
 
 	/* Leave minimized, if minimized before map */
 	if (!view->minimized) {
 		desktop_focus_view(view, /* raise */ true);
 	}
-	if (view_is_waydroid(view)) {
-		view_notify_waydroid_mode(view);
-	}
+	waydroid_view_focused(view);
 
 	if (!view->been_mapped) {
 		cursor_clear_launch_busy();
@@ -60,6 +61,7 @@ view_impl_map(struct view *view)
 void
 view_impl_unmap(struct view *view)
 {
+	action_ipc_state_changed();
 	view_update_visibility(view);
 
 	/*

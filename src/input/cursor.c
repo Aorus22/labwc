@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "input/cursor.h"
 #include <assert.h>
+#include <linux/input-event-codes.h>
 #include <time.h>
 #include <wlr/config.h>
 #include <wlr/types/wlr_cursor.h>
@@ -37,6 +38,7 @@
 #include "resize-outlines.h"
 #include "ssd.h"
 #include "view.h"
+#include "waydroid.h"
 #include "xwayland.h"
 
 #if WLR_HAS_LIBINPUT_BACKEND
@@ -378,7 +380,7 @@ process_cursor_resize(uint32_t time)
 			server.grab_box.width - new_view_geo.width;
 	}
 
-	if (rc.resize_draw_contents && !view_is_waydroid(view)) {
+	if (rc.resize_draw_contents && !waydroid_is_view(view)) {
 		view_move_resize(view, new_view_geo);
 	} else {
 		resize_outlines_update(view, new_view_geo);
@@ -1147,6 +1149,23 @@ process_release_mousebinding(struct cursor_context *ctx, uint32_t button)
 				continue;
 			}
 			actions_run(ctx->view, &mousebind->actions, ctx);
+		}
+	}
+}
+
+void
+cursor_run_title_menu_binds(struct view *view)
+{
+	struct cursor_context ctx = get_cursor_context();
+	struct mousebind *mousebind;
+	wl_list_for_each(mousebind, &rc.mousebinds, link) {
+		if (node_type_contains(mousebind->context, LAB_NODE_TITLE)
+				&& mousebind->button == BTN_RIGHT
+				&& !mousebind->modifiers
+				&& (mousebind->mouse_event == MOUSE_ACTION_PRESS
+				|| mousebind->mouse_event == MOUSE_ACTION_CLICK
+				|| mousebind->mouse_event == MOUSE_ACTION_RELEASE)) {
+			actions_run(view, &mousebind->actions, &ctx);
 		}
 	}
 }

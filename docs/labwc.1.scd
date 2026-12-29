@@ -150,6 +150,45 @@ the session, enable it so the corresponding symlink under the
 graphical-session.target.wants directory exists, for example by running
 "systemctl --user enable dms.service".
 
+# SESSION RESTORE
+
+Labwc saves the list of open windows to *~/.local/state/labwc/restore.ini* and
+opens them again, in the same place, at the next login. Settings are read at
+startup from *~/.config/labwc/session-restore.ini*:
+
+```
+[general]
+enabled=true
+wait_for_shell=true
+launch_delay=0
+shell_unit=my-shell.service
+exclude=app-id;another-app-id
+```
+
+*enabled*
+	Default is true.
+
+*wait_for_shell*
+	Start the applications only once the desktop shell is ready, but no
+	later than a minute after login. Default is true.
+
+*launch_delay*
+	Seconds to wait after that, or after login. Default is 0.
+
+*shell_unit*
+	The systemd user unit of the shell, which is ready once it is active.
+	If unset, the shell is ready when it owns *shell_bus_name*.
+
+*shell_bus_name*
+	Default is org.freedesktop.Notifications.
+
+*exclude*
+	Application ids which are never restored.
+
+*multi*
+	Application ids whose windows each need a launch of their own. Default
+	is a list of common terminals.
+
 # ENVIRONMENT VARIABLES
 
 Set the environment variables listed below to enable specific debug options.
@@ -177,4 +216,4 @@ example: *LABWC_DEBUG_FOO=1 labwc*.
 
 # SEE ALSO
 
-labwc-actions(5), labwc-config(5), labwc-menu(5), labwc-theme(5)
+labwc-actions(5), labwc-config(5), labwc-menu(5), labwc-theme(5), labwc-ipc(7)

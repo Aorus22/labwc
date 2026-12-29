@@ -1,557 +1,175 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * action-ipc.c - unix-socket bridge for running labwc window actions from
- * external programs (used by the DMS window menu).
+ * Socket for external programs: one request line per connection, answered with
+ * "ok", "error: <reason>" or one line of data. "?subscribe" keeps the connection
+ * open and sends a line whenever the window state changes.
  */
-
+#define _GNU_SOURCE /* accept4() */
+#include "action-ipc.h"
+#include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <stdarg.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <signal.h>
-#include <stdbool.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_output.h>
-
 #include "action.h"
-#include "action-ipc.h"
-#include <wlr/types/wlr_scene.h>
-#include "config/rcxml.h"
 #include "animation.h"
 #include "blur.h"
+#include "common/buf.h"
+#include "common/macros.h"
 #include "common/mem.h"
+#include "common/string-helpers.h"
 #include "foreign-toplevel/foreign.h"
 #include "input/cursor.h"
 #include "labwc.h"
 #include "lock-snap.h"
 #include "output.h"
+#include "scene-effects.h"
 #include "shortcuts-inhibit.h"
 #include "view.h"
 #include "workspaces.h"
 
-static int sock_fd = -1;
-static char sock_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
-static struct wl_event_source *sock_source;
-static struct wl_list clients;
-static size_t client_count;
+#define MAX_REQUEST 8192
+#define MAX_CLIENTS 32
+#define REQUEST_TIMEOUT_MS 5000
+#define STATE_DELAY_MS 30
+#define TITLE_DELAY_MS 500
 
-#define ACTION_IPC_REQUEST_MAX 8192
-#define ACTION_IPC_CLIENT_TIMEOUT_MS 5000
-#define ACTION_IPC_MAX_CLIENTS 32
-
-struct action_ipc_client {
-	struct wl_list link;
+struct client {
+	struct wl_list link; /* clients */
 	int fd;
 	struct wl_event_source *io_source;
-	struct wl_event_source *timeout_source;
-	char request[ACTION_IPC_REQUEST_MAX];
-	size_t request_length;
-	char *response;
-	size_t response_length;
-	size_t response_offset;
+	struct wl_event_source *timeout_source; /* NULL for subscribers */
+	char request[MAX_REQUEST];
+	size_t request_len;
+	struct buf output;
+	int output_sent;
+	bool subscribed;
+	bool outdated; /* state changed while output was still being sent */
 };
 
-static void
-run_action_line(char *line)
-{
-	/*
-	 * No focused view is a valid state (e.g. the desktop is empty or
-	 * ToggleShowDesktop just minimized everything). run_action() handles
-	 * a NULL view the same way keybind dispatch does, so view-independent
-	 * actions (ToggleShowDesktop, Execute, ShowMenu, ...) still work.
-	 */
-	struct view *view = server.active_view;
+static int listen_fd = -1;
+static char socket_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
+static struct wl_event_source *listen_source;
+static struct wl_list clients = { &clients, &clients };
+static int nr_subscribers;
 
-	char *saveptr = NULL;
-	char *name = strtok_r(line, " \t\n", &saveptr);
-	if (!name) {
-		return;
-	}
-
-
-	/* [paper-mode] live SetPaper IPC bridge from DMS PaperModeService */
-	if (strcmp(name, "SetPaper") == 0) {
-		struct wlr_scene_paper_options opts = {
-			.enabled = rc.paper.enabled,
-			.roughness = rc.paper.roughness > 0.0f ? rc.paper.roughness : 5.0f,
-			.grain = rc.paper.grain,
-			.tape = rc.paper.tape,
-		};
-		char *kv_p;
-		while ((kv_p = strtok_r(NULL, " \t\n", &saveptr))) {
-			char *eq = strchr(kv_p, '=');
-			if (!eq) continue;
-			*eq = '\0';
-			const char *val = eq + 1;
-			if (strcmp(kv_p, "enabled") == 0) {
-				opts.enabled = (strcmp(val, "yes") == 0 || strcmp(val, "1") == 0 || strcmp(val, "true") == 0);
-			} else if (strcmp(kv_p, "roughness") == 0) {
-				opts.roughness = strtof(val, NULL);
-			} else if (strcmp(kv_p, "grain") == 0) {
-				opts.grain = strtof(val, NULL);
-			} else if (strcmp(kv_p, "tape") == 0) {
-				opts.tape = (strcmp(val, "yes") == 0 || strcmp(val, "1") == 0 || strcmp(val, "true") == 0);
-			} else if (strcmp(kv_p, "exclude") == 0) {
-				snprintf(rc.paper.exclude, sizeof(rc.paper.exclude), "%s", val);
-			}
-		}
-		rc.paper.enabled = opts.enabled;
-		rc.paper.roughness = opts.roughness;
-		rc.paper.grain = opts.grain;
-		rc.paper.tape = opts.tape;
-		wlr_scene_set_paper_options(server.scene, &opts);
-		struct output *out;
-		wl_list_for_each(out, &server.outputs, link) {
-			if (out->scene_output) {
-				wlr_damage_ring_add_whole(&out->scene_output->damage_ring);
-				wlr_output_schedule_frame(out->wlr_output);
-			}
-		}
-		return;
-	}
-	if (strcmp(name, "ForceClose") == 0) {
-		if (view) {
-			pid_t pid = view->impl && view->impl->get_pid
-				? view->impl->get_pid(view) : -1;
-			if (pid <= 0 || pid == getpid() || kill(pid, SIGKILL) != 0) {
-				view_close(view);
-			}
-		}
-		return;
-	}
-	if (strcmp(name, "ToggleLockSnapLeft") == 0) {
-		if (view) {
-			lock_snap_toggle(view, LAB_EDGE_LEFT);
-		}
-		return;
-	}
-	if (strcmp(name, "ToggleLockSnapRight") == 0) {
-		if (view) {
-			lock_snap_toggle(view, LAB_EDGE_RIGHT);
-		}
-		return;
-	}
-
-	/* [rain-glass] live SetRain IPC bridge from DMS RainGlassService */
-	if (strcmp(name, "SetRain") == 0) {
-		struct wlr_scene_rain_options opts = {
-			.enabled = rc.rain.enabled,
-			.animate = rc.rain.animate,
-			.intensity = rc.rain.intensity > 0.0f ? rc.rain.intensity : 0.85f,
-			.drop_size = rc.rain.drop_size > 0.0f ? rc.rain.drop_size : 13.0f,
-			.drop_speed = rc.rain.drop_speed > 0.0f ? rc.rain.drop_speed : 1.0f,
-			.blur_strength = rc.rain.blur_strength > 0.0f ? rc.rain.blur_strength : 0.58f,
-			.outdoor_rain = rc.rain.outdoor_rain,
-			.wind_angle = rc.rain.wind_angle,
-		};
-		char *kv_r;
-		while ((kv_r = strtok_r(NULL, " \t\n", &saveptr))) {
-			char *eq = strchr(kv_r, '=');
-			if (!eq) continue;
-			*eq = '\0';
-			const char *val = eq + 1;
-			if (strcmp(kv_r, "enabled") == 0) {
-				opts.enabled = (strcmp(val, "yes") == 0 || strcmp(val, "1") == 0 || strcmp(val, "true") == 0);
-			} else if (strcmp(kv_r, "animate") == 0) {
-				opts.animate = (strcmp(val, "yes") == 0 || strcmp(val, "1") == 0 || strcmp(val, "true") == 0);
-			} else if (strcmp(kv_r, "intensity") == 0) {
-				opts.intensity = strtof(val, NULL);
-			} else if (strcmp(kv_r, "dropSize") == 0) {
-				opts.drop_size = strtof(val, NULL);
-			} else if (strcmp(kv_r, "dropSpeed") == 0) {
-				opts.drop_speed = strtof(val, NULL);
-			} else if (strcmp(kv_r, "blurStrength") == 0) {
-				opts.blur_strength = strtof(val, NULL);
-			} else if (strcmp(kv_r, "outdoorRain") == 0) {
-				opts.outdoor_rain = (strcmp(val, "yes") == 0 || strcmp(val, "1") == 0 || strcmp(val, "true") == 0);
-			} else if (strcmp(kv_r, "windAngle") == 0) {
-				opts.wind_angle = strtof(val, NULL);
-			}
-		}
-		if (opts.intensity < 0.0f) opts.intensity = 0.0f;
-		if (opts.intensity > 1.0f) opts.intensity = 1.0f;
-		if (opts.drop_size < 4.0f) opts.drop_size = 4.0f;
-		if (opts.drop_size > 36.0f) opts.drop_size = 36.0f;
-		if (opts.drop_speed < 0.0f) opts.drop_speed = 0.0f;
-		if (opts.drop_speed > 5.0f) opts.drop_speed = 5.0f;
-		if (opts.blur_strength < 0.0f) opts.blur_strength = 0.0f;
-		if (opts.blur_strength > 1.0f) opts.blur_strength = 1.0f;
-		if (opts.wind_angle < -35.0f) opts.wind_angle = -35.0f;
-		if (opts.wind_angle > 35.0f) opts.wind_angle = 35.0f;
-
-		rc.rain.enabled = opts.enabled;
-		rc.rain.animate = opts.animate;
-		rc.rain.intensity = opts.intensity;
-		rc.rain.drop_size = opts.drop_size;
-		rc.rain.drop_speed = opts.drop_speed;
-		rc.rain.blur_strength = opts.blur_strength;
-		rc.rain.outdoor_rain = opts.outdoor_rain;
-		rc.rain.wind_angle = opts.wind_angle;
-
-		wlr_scene_set_rain_options(server.scene, &opts);
-		rain_update_timer();
-		return;
-	}
-
-	/* [snow-glass] live SetSnow IPC bridge from DMS SnowGlassService */
-	if (strcmp(name, "SetSnow") == 0) {
-		struct wlr_scene_snow_options opts = {
-			.enabled = rc.snow.enabled,
-			.animate = rc.snow.animate,
-			.intensity = rc.snow.intensity > 0.0f ? rc.snow.intensity : 0.75f,
-			.flake_size = rc.snow.flake_size > 0.0f ? rc.snow.flake_size : 6.0f,
-			.fall_speed = rc.snow.fall_speed > 0.0f ? rc.snow.fall_speed : 1.0f,
-			.frost_strength = rc.snow.frost_strength > 0.0f ? rc.snow.frost_strength : 0.65f,
-			.snow_cap = rc.snow.snow_cap,
-			.snow_cap_height = rc.snow.snow_cap_height > 0.0f ? rc.snow.snow_cap_height : 8.0f,
-			.outdoor_snow = rc.snow.outdoor_snow,
-			.wind_angle = rc.snow.wind_angle,
-		};
-		char *kv_s;
-		while ((kv_s = strtok_r(NULL, " \t\n", &saveptr))) {
-			char *eq = strchr(kv_s, '=');
-			if (!eq) continue;
-			*eq = '\0';
-			const char *val = eq + 1;
-			if (strcmp(kv_s, "enabled") == 0) {
-				opts.enabled = (strcmp(val, "yes") == 0 || strcmp(val, "1") == 0 || strcmp(val, "true") == 0);
-			} else if (strcmp(kv_s, "animate") == 0) {
-				opts.animate = (strcmp(val, "yes") == 0 || strcmp(val, "1") == 0 || strcmp(val, "true") == 0);
-			} else if (strcmp(kv_s, "intensity") == 0) {
-				opts.intensity = strtof(val, NULL);
-			} else if (strcmp(kv_s, "flakeSize") == 0) {
-				opts.flake_size = strtof(val, NULL);
-			} else if (strcmp(kv_s, "fallSpeed") == 0) {
-				opts.fall_speed = strtof(val, NULL);
-			} else if (strcmp(kv_s, "frostStrength") == 0) {
-				opts.frost_strength = strtof(val, NULL);
-			} else if (strcmp(kv_s, "snowCap") == 0) {
-				opts.snow_cap = (strcmp(val, "yes") == 0 || strcmp(val, "1") == 0 || strcmp(val, "true") == 0);
-			} else if (strcmp(kv_s, "snowCapHeight") == 0) {
-				opts.snow_cap_height = strtof(val, NULL);
-			} else if (strcmp(kv_s, "outdoorSnow") == 0) {
-				opts.outdoor_snow = (strcmp(val, "yes") == 0 || strcmp(val, "1") == 0 || strcmp(val, "true") == 0);
-			} else if (strcmp(kv_s, "windAngle") == 0) {
-				opts.wind_angle = strtof(val, NULL);
-			}
-		}
-		if (opts.intensity < 0.0f) opts.intensity = 0.0f;
-		if (opts.intensity > 1.0f) opts.intensity = 1.0f;
-		if (opts.flake_size < 2.0f) opts.flake_size = 2.0f;
-		if (opts.flake_size > 16.0f) opts.flake_size = 16.0f;
-		if (opts.fall_speed < 0.0f) opts.fall_speed = 0.0f;
-		if (opts.fall_speed > 3.0f) opts.fall_speed = 3.0f;
-		if (opts.frost_strength < 0.0f) opts.frost_strength = 0.0f;
-		if (opts.frost_strength > 1.0f) opts.frost_strength = 1.0f;
-		if (opts.snow_cap_height < 2.0f) opts.snow_cap_height = 2.0f;
-		if (opts.snow_cap_height > 20.0f) opts.snow_cap_height = 20.0f;
-		if (opts.wind_angle < -35.0f) opts.wind_angle = -35.0f;
-		if (opts.wind_angle > 35.0f) opts.wind_angle = 35.0f;
-
-		rc.snow.enabled = opts.enabled;
-		rc.snow.animate = opts.animate;
-		rc.snow.intensity = opts.intensity;
-		rc.snow.flake_size = opts.flake_size;
-		rc.snow.fall_speed = opts.fall_speed;
-		rc.snow.frost_strength = opts.frost_strength;
-		rc.snow.snow_cap = opts.snow_cap;
-		rc.snow.snow_cap_height = opts.snow_cap_height;
-		rc.snow.outdoor_snow = opts.outdoor_snow;
-		rc.snow.wind_angle = opts.wind_angle;
-
-		wlr_scene_set_snow_options(server.scene, &opts);
-		snow_update_timer();
-		return;
-	}
-	struct action *action = action_create(name);
-	if (!action) {
-		wlr_log(WLR_ERROR, "action-ipc: unknown action '%s'", name);
-		return;
-	}
-
-	char *kv;
-	while ((kv = strtok_r(NULL, " \t\n", &saveptr))) {
-		char *eq = strchr(kv, '=');
-		if (!eq) {
-			continue;
-		}
-		*eq = '\0';
-		action_arg_add_str(action, kv, eq + 1);
-	}
-
-	struct wl_list actions;
-	wl_list_init(&actions);
-	wl_list_insert(&actions, &action->link);
-	actions_run(view, &actions, /*cursor_ctx*/ NULL);
-	wl_list_remove(&action->link);
-	action_free(action);
-}
-
-static int
-set_nonblocking_cloexec(int fd)
-{
-	int flags = fcntl(fd, F_GETFL, 0);
-	if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-		return -1;
-	}
-	flags = fcntl(fd, F_GETFD, 0);
-	if (flags < 0 || fcntl(fd, F_SETFD, flags | FD_CLOEXEC) < 0) {
-		return -1;
-	}
-	return 0;
-}
+/* The state that subscribers have, or get as soon as they read */
+static struct buf sent_state = { .data = "" };
+static struct wl_event_source *state_timer;
+static int state_timer_delay; /* 0 when not armed */
 
 static void
-client_destroy(struct action_ipc_client *client)
+add_json_string(struct buf *buf, const char *text)
 {
-	if (client->io_source) {
-		wl_event_source_remove(client->io_source);
-	}
-	if (client->timeout_source) {
-		wl_event_source_remove(client->timeout_source);
-	}
-	if (!wl_list_empty(&client->link)) {
-		wl_list_remove(&client->link);
-		client_count--;
-	}
-	close(client->fd);
-	free(client->response);
-	free(client);
-}
-
-static bool
-client_queue_response(struct action_ipc_client *client, const char *response,
-		size_t length)
-{
-	client->response = malloc(length);
-	if (!client->response) {
-		client_destroy(client);
-		return false;
-	}
-	memcpy(client->response, response, length);
-	client->response_length = length;
-	client->response_offset = 0;
-	if (wl_event_source_fd_update(client->io_source, WL_EVENT_WRITABLE) < 0) {
-		client_destroy(client);
-		return false;
-	}
-	return true;
-}
-
-/*
- * Overview bridge (local patch): state dump + per-window move/activate.
- *
- * Used by ~/.local/bin/aorus-labwc-overview-state and
- * ~/.local/bin/aorus-labwc-overview-activate (DMS overview in labwc session).
- *   ?state              -> JSON {focusedOutput, workspaces[{index,name,active,windows[]}]}
- *   ?activate <id>      -> focus window (switch workspace if needed)
- *   ?move <id> <index>  -> move window to workspace (without switching to it)
- */
-struct json_buf {
-	char *data;
-	size_t length;
-	size_t capacity;
-	bool failed;
-};
-
-static bool
-jb_reserve(struct json_buf *b, size_t extra)
-{
-	if (b->failed) {
-		return false;
-	}
-	size_t need = b->length + extra + 1;
-	if (need <= b->capacity) {
-		return true;
-	}
-	size_t capacity = b->capacity ? b->capacity : 8192;
-	while (capacity < need) {
-		capacity *= 2;
-	}
-	char *data = realloc(b->data, capacity);
-	if (!data) {
-		b->failed = true;
-		return false;
-	}
-	b->data = data;
-	b->capacity = capacity;
-	return true;
-}
-
-static void
-jb_write(struct json_buf *b, const char *text, size_t length)
-{
-	if (!jb_reserve(b, length)) {
-		return;
-	}
-	memcpy(b->data + b->length, text, length);
-	b->length += length;
-	b->data[b->length] = '\0';
-}
-
-static void
-jb_puts(struct json_buf *b, const char *text)
-{
-	jb_write(b, text, strlen(text));
-}
-
-static void
-jb_printf(struct json_buf *b, const char *fmt, ...)
-{
-	char stack[256];
-	va_list args;
-	va_start(args, fmt);
-	int length = vsnprintf(stack, sizeof(stack), fmt, args);
-	va_end(args);
-	if (length < 0) {
-		b->failed = true;
-		return;
-	}
-	if ((size_t)length < sizeof(stack)) {
-		jb_write(b, stack, (size_t)length);
-		return;
-	}
-	if (!jb_reserve(b, (size_t)length)) {
-		return;
-	}
-	va_start(args, fmt);
-	vsnprintf(b->data + b->length, b->capacity - b->length, fmt, args);
-	va_end(args);
-	b->length += (size_t)length;
-	b->data[b->length] = '\0';
-}
-
-static void
-jb_string(struct json_buf *b, const char *text)
-{
-	if (!text) {
-		text = "";
-	}
-	jb_puts(b, "\"");
-	for (const unsigned char *p = (const unsigned char *)text; *p; p++) {
-		switch (*p) {
-		case '"':
-			jb_puts(b, "\\\"");
-			break;
-		case '\\':
-			jb_puts(b, "\\\\");
-			break;
-		case '\n':
-			jb_puts(b, "\\n");
-			break;
-		case '\r':
-			jb_puts(b, "\\r");
-			break;
-		case '\t':
-			jb_puts(b, "\\t");
-			break;
-		default:
-			if (*p < 0x20) {
-				jb_printf(b, "\\u%04x", *p);
-			} else {
-				jb_write(b, (const char *)p, 1);
-			}
-			break;
+	buf_add_char(buf, '"');
+	for (const char *p = text ? text : ""; *p; p++) {
+		unsigned char c = *p;
+		if (c == '"' || c == '\\') {
+			buf_add_char(buf, '\\');
+			buf_add_char(buf, c);
+		} else if (c < 0x20) {
+			buf_add_fmt(buf, "\\u%04x", c);
+		} else {
+			buf_add_char(buf, c);
 		}
 	}
-	jb_puts(b, "\"");
+	buf_add_char(buf, '"');
 }
 
 static const char *
-view_output_name(struct view *view)
+json_bool(bool value)
 {
-	if (view->output && view->output->wlr_output) {
-		return view->output->wlr_output->name;
-	}
-	return "";
+	return value ? "true" : "false";
+}
+
+static pid_t
+view_pid(struct view *view)
+{
+	return view->impl->get_pid ? view->impl->get_pid(view) : -1;
 }
 
 static void
-append_view_json(struct json_buf *b, struct view *view)
+add_view(struct buf *buf, struct view *view)
 {
-	const char *identifier = foreign_toplevel_identifier(view->foreign_toplevel);
-	pid_t pid = view->impl && view->impl->get_pid ? view->impl->get_pid(view) : -1;
-	jb_puts(b, "{\"id\":");
-	jb_printf(b, "\"%lu\"", (unsigned long)view);
-	jb_puts(b, ",\"identifier\":");
-	jb_string(b, identifier ? identifier : "");
-	jb_puts(b, ",\"title\":");
-	jb_string(b, view->title);
-	jb_puts(b, ",\"appId\":");
-	jb_string(b, view->app_id);
-	jb_puts(b, ",\"output\":");
-	jb_string(b, view_output_name(view));
-	jb_printf(b, ",\"pid\":%d", (int)pid);
-	jb_printf(b, ",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d",
+	struct output *output = view->output;
+	buf_add_fmt(buf, "{\"id\":\"%lu\",\"identifier\":", (unsigned long)view);
+	add_json_string(buf, foreign_toplevel_identifier(view->foreign_toplevel));
+	buf_add(buf, ",\"title\":");
+	add_json_string(buf, view->title);
+	buf_add(buf, ",\"appId\":");
+	add_json_string(buf, view->app_id);
+	buf_add(buf, ",\"output\":");
+	add_json_string(buf, output && output->wlr_output
+		? output->wlr_output->name : "");
+	buf_add_fmt(buf, ",\"pid\":%d", (int)view_pid(view));
+	buf_add_fmt(buf, ",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d",
 		view->current.x, view->current.y,
 		view->current.width, view->current.height);
-	jb_printf(b, ",\"focused\":%s",
-		view == server.active_view ? "true" : "false");
-	jb_printf(b, ",\"minimized\":%s",
-		view->minimized ? "true" : "false");
-	jb_printf(b, ",\"omnipresent\":%s}",
-		view->visible_on_all_workspaces ? "true" : "false");
+	buf_add_fmt(buf, ",\"focused\":%s,\"minimized\":%s,\"omnipresent\":%s}",
+		json_bool(view == server.active_view),
+		json_bool(view->minimized),
+		json_bool(view->visible_on_all_workspaces));
 }
 
-static bool
-build_state_json(struct json_buf *b)
+static struct output *
+focused_output(void)
 {
-	struct output *focused = NULL;
 	if (server.active_view && server.active_view->output) {
-		focused = server.active_view->output;
-	} else {
-		struct output *output;
-		wl_list_for_each(output, &server.outputs, link) {
-			focused = output;
-			break;
-		}
+		return server.active_view->output;
 	}
-	jb_puts(b, "{\"focusedOutput\":");
-	jb_string(b, focused && focused->wlr_output
+	if (wl_list_empty(&server.outputs)) {
+		return NULL;
+	}
+	struct output *first = wl_container_of(server.outputs.next, first, link);
+	return first;
+}
+
+static void
+add_state(struct buf *buf)
+{
+	struct output *focused = focused_output();
+	buf_add(buf, "{\"focusedOutput\":");
+	add_json_string(buf, focused && focused->wlr_output
 		? focused->wlr_output->name : "");
-	jb_puts(b, ",\"workspaces\":[");
+	buf_add(buf, ",\"workspaces\":[");
 
 	int index = 0;
 	struct workspace *workspace;
 	wl_list_for_each(workspace, &server.workspaces.all, link) {
+		buf_add_fmt(buf, "%s{\"index\":%d,\"name\":", index ? "," : "",
+			index + 1);
 		index++;
-		if (index > 1) {
-			jb_puts(b, ",");
-		}
-		jb_printf(b, "{\"index\":%d,\"name\":", index);
-		jb_string(b, workspace->name ? workspace->name : "");
-		jb_printf(b, ",\"active\":%s,\"windows\":[",
-			workspace == server.workspaces.current ? "true" : "false");
-		int count = 0;
+		add_json_string(buf, workspace->name);
+		buf_add_fmt(buf, ",\"active\":%s,\"windows\":[",
+			json_bool(workspace == server.workspaces.current));
+		const char *separator = "";
 		struct view *view;
 		wl_list_for_each(view, &server.views, link) {
-			if (!view->mapped) {
-				continue;
+			if (view->mapped && (view->workspace == workspace
+					|| view->visible_on_all_workspaces)) {
+				buf_add(buf, separator);
+				add_view(buf, view);
+				separator = ",";
 			}
-			if (!view->visible_on_all_workspaces
-					&& view->workspace != workspace) {
-				continue;
-			}
-			if (count++) {
-				jb_puts(b, ",");
-			}
-			append_view_json(b, view);
 		}
-		jb_puts(b, "]}");
+		buf_add(buf, "]}");
 	}
-	jb_puts(b, "]}\n");
-	return !b->failed;
+	buf_add(buf, "]}\n");
 }
 
+/* ------------------------------------------------------------------ */
+/* Commands */
+
 static struct view *
-view_from_id(unsigned long id)
+view_from_id(const char *text)
 {
+	unsigned long id = strtoul(text, NULL, 10);
 	struct view *view;
 	wl_list_for_each(view, &server.views, link) {
 		if ((unsigned long)view == id) {
@@ -564,284 +182,472 @@ view_from_id(unsigned long id)
 static struct workspace *
 workspace_from_index(int index)
 {
-	if (index < 1) {
-		return NULL;
-	}
-	int current = 0;
 	struct workspace *workspace;
 	wl_list_for_each(workspace, &server.workspaces.all, link) {
-		if (++current == index) {
+		if (--index == 0) {
 			return workspace;
 		}
 	}
 	return NULL;
 }
 
-static bool
-handle_request(struct action_ipc_client *client)
+static void
+kill_view(struct view *view)
 {
-	char *request = client->request;
-	if (strncmp(request, "?blur", 5) == 0) {
-		const char *query = request + 5;
-		while (*query == ' ') {
-			query++;
-		}
-		static const char ok_response[] = "ok\n";
-		static const char error_response[] = "error: bad blur request\n";
-		if (*query == '\0' || *query == '\n' || !blur_apply_query(query)) {
-			return client_queue_response(client, error_response,
-				sizeof(error_response) - 1);
-		}
-		return client_queue_response(client, ok_response,
-			sizeof(ok_response) - 1);
-	}
-	if (strncmp(request, "?anim", 5) == 0 && (request[5] == ' ' || request[5] == '\0')) {
-		const char *query = request + 5;
-		while (*query == ' ') {
-			query++;
-		}
-		static const char ok_response[] = "ok\n";
-		static const char error_response[] = "error: bad anim request\n";
-		if (*query == '\0' || *query == '\n' || !animation_apply_query(query)) {
-			return client_queue_response(client, error_response,
-				sizeof(error_response) - 1);
-		}
-		return client_queue_response(client, ok_response,
-			sizeof(ok_response) - 1);
-	}
-	if (strncmp(request, "?dock-icons", 11) == 0 && (request[11] == ' ' || request[11] == '\0')) {
-		const char *payload = request + 11;
-		while (*payload == ' ') {
-			payload++;
-		}
-		static const char ok_response[] = "ok\n";
-		static const char error_response[] = "error: bad dock-icons request\n";
-		if (!animation_set_dock_icons(payload)) {
-			return client_queue_response(client, error_response,
-				sizeof(error_response) - 1);
-		}
-		return client_queue_response(client, ok_response,
-			sizeof(ok_response) - 1);
-	}
-	if (strncmp(request, "?launch-busy", 12) == 0
-			&& (request[12] == ' ' || request[12] == '\0')) {
-		const char *arg = request + 12;
-		while (*arg == ' ') {
-			arg++;
-		}
-		static const char ok_response[] = "ok\n";
-		if (strcmp(arg, "clear") == 0) {
-			cursor_clear_launch_busy();
-		} else {
-			uint32_t timeout_ms = 0;
-			if (*arg != '\0') {
-				unsigned long parsed = strtoul(arg, NULL, 10);
-				timeout_ms = (uint32_t)parsed;
-			}
-			cursor_set_launch_busy(timeout_ms);
-		}
-		return client_queue_response(client, ok_response,
-			sizeof(ok_response) - 1);
-	}
-	if (strncmp(request, "?cursor", 7) == 0) {
-		struct wlr_cursor *cursor = server.seat.cursor;
-		char response[64];
-		int length = snprintf(response, sizeof(response), "%d %d\n",
-			(int)cursor->x, (int)cursor->y);
-		return length > 0 && client_queue_response(client, response,
-			(size_t)length);
-	}
-	if (strncmp(request, "?actions", 8) == 0) {
-		static const char response[] = "showdesktop\n";
-		return client_queue_response(client, response, sizeof(response) - 1);
-	}
-	if (strncmp(request, "?shortcuts-inhibited", 20) == 0) {
-		/*
-		 * For helpers which read keys from evdev and thus can't see
-		 * that keybinds are currently left to the focused surface
-		 * (VM, remote desktop, Lan Mouse, ToggleKeybinds).
-		 */
-		bool inhibited = shortcuts_inhibit_is_active()
-			|| (server.active_view && server.active_view->inhibits_keybinds);
-		return client_queue_response(client, inhibited ? "1\n" : "0\n", 2);
-	}
-	if (strncmp(request, "?active-window", 14) == 0) {
-		struct view *view = server.active_view;
-		char response[192];
-		if (!view) {
-			static const char empty[] =
-				"{\"id\":\"\",\"alwaysOnTop\":false,\"lockSnap\":\"none\"}\n";
-			return client_queue_response(client, empty, sizeof(empty) - 1);
-		}
-		enum lab_edge lock_edge = lock_snap_get_edge(view);
-		const char *lock_str = lock_edge == LAB_EDGE_LEFT ? "left"
-			: (lock_edge == LAB_EDGE_RIGHT ? "right" : "none");
-		int length = snprintf(response, sizeof(response),
-			"{\"id\":\"%lu\",\"alwaysOnTop\":%s,\"lockSnap\":\"%s\"}\n",
-			(unsigned long)view,
-			view->layer == VIEW_LAYER_ALWAYS_ON_TOP ? "true" : "false",
-			lock_str);
-		return length > 0 && (size_t)length < sizeof(response)
-			&& client_queue_response(client, response, (size_t)length);
-	}
-	if (strncmp(request, "?state", 6) == 0) {
-		struct json_buf buffer = {0};
-		bool ok = build_state_json(&buffer);
-		if (!ok || !buffer.data) {
-			free(buffer.data);
-			static const char response[] = "{\"error\":\"state unavailable\"}\n";
-			return client_queue_response(client, response,
-				sizeof(response) - 1);
-		}
-		ok = client_queue_response(client, buffer.data, buffer.length);
-		free(buffer.data);
-		return ok;
-	}
-	if (strncmp(request, "?activate ", 10) == 0) {
-		unsigned long id = strtoul(request + 10, NULL, 10);
-		struct view *view = view_from_id(id);
-		static const char ok_response[] = "ok\n";
-		static const char error_response[] = "error: no such window\n";
-		if (!view) {
-			return client_queue_response(client, error_response,
-				sizeof(error_response) - 1);
-		}
-		desktop_focus_view(view, /*raise*/ true);
-		return client_queue_response(client, ok_response,
-			sizeof(ok_response) - 1);
-	}
-	if (strncmp(request, "?close ", 7) == 0) {
-		unsigned long id = strtoul(request + 7, NULL, 10);
-		struct view *view = view_from_id(id);
-		static const char ok_response[] = "ok\n";
-		static const char error_response[] = "error: no such window\n";
-		if (!view) {
-			return client_queue_response(client, error_response,
-				sizeof(error_response) - 1);
-		}
+	pid_t pid = view_pid(view);
+	if (pid <= 0 || pid == getpid() || kill(pid, SIGKILL) != 0) {
 		view_close(view);
-		return client_queue_response(client, ok_response,
-			sizeof(ok_response) - 1);
 	}
-	if (strncmp(request, "?kill ", 6) == 0) {
-		unsigned long id = strtoul(request + 6, NULL, 10);
-		struct view *view = view_from_id(id);
-		static const char ok_response[] = "ok\n";
-		static const char error_response[] = "error: no such window\n";
-		if (!view) {
-			return client_queue_response(client, error_response,
-				sizeof(error_response) - 1);
-		}
-		pid_t pid = view->impl && view->impl->get_pid
-			? view->impl->get_pid(view) : -1;
-		if (pid <= 0 || pid == getpid() || kill(pid, SIGKILL) != 0) {
-			view_close(view);
-		}
-		return client_queue_response(client, ok_response,
-			sizeof(ok_response) - 1);
+}
+
+static const char *
+cmd_state(char *args, struct buf *reply)
+{
+	add_state(reply);
+	return NULL;
+}
+
+static const char *
+cmd_active_window(char *args, struct buf *reply)
+{
+	struct view *view = server.active_view;
+	enum lab_edge edge = view ? lock_snap_get_edge(view) : LAB_EDGE_NONE;
+	buf_add(reply, "{\"id\":\"");
+	if (view) {
+		buf_add_fmt(reply, "%lu", (unsigned long)view);
 	}
-	if (strncmp(request, "?move ", 6) == 0) {
-		unsigned long id = 0;
-		int index = 0;
-		static const char ok_response[] = "ok\n";
-		static const char error_response[] = "error: bad request\n";
-		if (sscanf(request + 6, "%lu %d", &id, &index) != 2) {
-			return client_queue_response(client, error_response,
-				sizeof(error_response) - 1);
-		}
-		struct view *view = view_from_id(id);
-		struct workspace *workspace = workspace_from_index(index);
-		if (!view || !workspace) {
-			return client_queue_response(client, error_response,
-				sizeof(error_response) - 1);
-		}
-		view_move_to_workspace(view, workspace);
-		return client_queue_response(client, ok_response,
-			sizeof(ok_response) - 1);
+	buf_add_fmt(reply, "\",\"alwaysOnTop\":%s,\"lockSnap\":\"%s\"}\n",
+		json_bool(view && view->layer == VIEW_LAYER_ALWAYS_ON_TOP),
+		edge == LAB_EDGE_LEFT ? "left"
+			: edge == LAB_EDGE_RIGHT ? "right" : "none");
+	return NULL;
+}
+
+static const char *
+cmd_cursor(char *args, struct buf *reply)
+{
+	buf_add_fmt(reply, "%d %d\n", (int)server.seat.cursor->x,
+		(int)server.seat.cursor->y);
+	return NULL;
+}
+
+static const char *
+cmd_actions(char *args, struct buf *reply)
+{
+	buf_add(reply, "showdesktop\n");
+	return NULL;
+}
+
+/*
+ * For helpers which read keys from evdev and thus can't see that keybinds are
+ * currently left to the focused surface (VM, remote desktop, ToggleKeybinds).
+ */
+static const char *
+cmd_shortcuts_inhibited(char *args, struct buf *reply)
+{
+	bool inhibited = shortcuts_inhibit_is_active()
+		|| (server.active_view && server.active_view->inhibits_keybinds);
+	buf_add(reply, inhibited ? "1\n" : "0\n");
+	return NULL;
+}
+
+static const char *
+cmd_blur(char *args, struct buf *reply)
+{
+	return *args && blur_apply_query(args) ? NULL : "bad blur request";
+}
+
+static const char *
+cmd_anim(char *args, struct buf *reply)
+{
+	return *args && animation_apply_query(args) ? NULL : "bad anim request";
+}
+
+static const char *
+cmd_dock_icons(char *args, struct buf *reply)
+{
+	return animation_set_dock_icons(args) ? NULL : "bad dock-icons request";
+}
+
+static const char *
+cmd_launch_busy(char *args, struct buf *reply)
+{
+	if (!strcmp(args, "clear")) {
+		cursor_clear_launch_busy();
+	} else {
+		cursor_set_launch_busy((uint32_t)strtoul(args, NULL, 10));
 	}
-	run_action_line(request);
-	client_destroy(client);
-	return false;
+	return NULL;
+}
+
+static const char *
+cmd_activate(char *args, struct buf *reply)
+{
+	struct view *view = view_from_id(args);
+	if (!view) {
+		return "no such window";
+	}
+	desktop_focus_view(view, /*raise*/ true);
+	return NULL;
+}
+
+static const char *
+cmd_close(char *args, struct buf *reply)
+{
+	struct view *view = view_from_id(args);
+	if (!view) {
+		return "no such window";
+	}
+	view_close(view);
+	return NULL;
+}
+
+static const char *
+cmd_kill(char *args, struct buf *reply)
+{
+	struct view *view = view_from_id(args);
+	if (!view) {
+		return "no such window";
+	}
+	kill_view(view);
+	return NULL;
+}
+
+static const char *
+cmd_move(char *args, struct buf *reply)
+{
+	int index = 0;
+	if (sscanf(args, "%*u %d", &index) != 1) {
+		return "bad request";
+	}
+	struct view *view = view_from_id(args);
+	struct workspace *workspace = workspace_from_index(index);
+	if (!view || !workspace) {
+		return "no such window or workspace";
+	}
+	view_move_to_workspace(view, workspace);
+	return NULL;
+}
+
+static const char *
+cmd_force_close(char *args, struct buf *reply)
+{
+	if (server.active_view) {
+		kill_view(server.active_view);
+	}
+	return NULL;
+}
+
+static const char *
+cmd_toggle_lock_snap_left(char *args, struct buf *reply)
+{
+	lock_snap_toggle(server.active_view, LAB_EDGE_LEFT);
+	return NULL;
+}
+
+static const char *
+cmd_toggle_lock_snap_right(char *args, struct buf *reply)
+{
+	lock_snap_toggle(server.active_view, LAB_EDGE_RIGHT);
+	return NULL;
+}
+
+static const char *
+cmd_set_paper(char *args, struct buf *reply)
+{
+	return scene_effects_set_paper(args);
+}
+
+static const char *
+cmd_set_rain(char *args, struct buf *reply)
+{
+	return scene_effects_set_rain(args);
+}
+
+static const char *
+cmd_set_snow(char *args, struct buf *reply)
+{
+	return scene_effects_set_snow(args);
+}
+
+/*
+ * Each returns NULL or an error message. A command that answers with data adds
+ * it to reply, otherwise the reply is "ok".
+ */
+static const struct command {
+	const char *name;
+	const char *(*run)(char *args, struct buf *reply);
+} commands[] = {
+	{ "?state", cmd_state },
+	{ "?active-window", cmd_active_window },
+	{ "?cursor", cmd_cursor },
+	{ "?actions", cmd_actions },
+	{ "?shortcuts-inhibited", cmd_shortcuts_inhibited },
+	{ "?activate", cmd_activate },
+	{ "?close", cmd_close },
+	{ "?kill", cmd_kill },
+	{ "?move", cmd_move },
+	{ "?blur", cmd_blur },
+	{ "?anim", cmd_anim },
+	{ "?dock-icons", cmd_dock_icons },
+	{ "?launch-busy", cmd_launch_busy },
+	{ "SetPaper", cmd_set_paper },
+	{ "SetRain", cmd_set_rain },
+	{ "SetSnow", cmd_set_snow },
+	{ "ForceClose", cmd_force_close },
+	{ "ToggleLockSnapLeft", cmd_toggle_lock_snap_left },
+	{ "ToggleLockSnapRight", cmd_toggle_lock_snap_right },
+};
+
+/* Any rc.xml action by name, on the active window if there is one */
+static const char *
+run_action(const char *name, char *args)
+{
+	if (!action_exists(name)) {
+		return "unknown command";
+	}
+	struct action *action = action_create(name);
+	if (!action) {
+		return NULL; /* the action "None" */
+	}
+	char *saveptr = NULL;
+	for (char *arg = strtok_r(args, " \t", &saveptr); arg;
+			arg = strtok_r(NULL, " \t", &saveptr)) {
+		char *value = strchr(arg, '=');
+		if (value) {
+			*value++ = '\0';
+			action_arg_add_str(action, arg, value);
+		}
+	}
+
+	bool valid = action_is_valid(action);
+	if (valid) {
+		struct wl_list actions;
+		wl_list_init(&actions);
+		wl_list_insert(&actions, &action->link);
+		actions_run(server.active_view, &actions, /*cursor_ctx*/ NULL);
+		wl_list_remove(&action->link);
+	}
+	action_free(action);
+	return valid ? NULL : "missing argument";
+}
+
+static const char *
+run_command(char *name, char *args, struct buf *reply)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(commands); i++) {
+		if (!strcmp(commands[i].name, name)) {
+			return commands[i].run(args, reply);
+		}
+	}
+	return *name == '?' ? "unknown command" : run_action(name, args);
+}
+
+/* ------------------------------------------------------------------ */
+/* Connections. Functions returning bool return false once client is gone. */
+
+static void
+client_destroy(struct client *client)
+{
+	if (client->subscribed) {
+		nr_subscribers--;
+	}
+	if (client->io_source) {
+		wl_event_source_remove(client->io_source);
+	}
+	if (client->timeout_source) {
+		wl_event_source_remove(client->timeout_source);
+	}
+	wl_list_remove(&client->link);
+	close(client->fd);
+	buf_reset(&client->output);
+	free(client);
+}
+
+/* Output replaces what was there, so call it only when nothing is unsent */
+static void
+client_send(struct client *client, const char *text)
+{
+	buf_clear(&client->output);
+	buf_add(&client->output, text);
+	client->output_sent = 0;
+	client->outdated = false;
+	wl_event_source_fd_update(client->io_source, WL_EVENT_WRITABLE
+		| (client->subscribed ? WL_EVENT_READABLE : 0));
 }
 
 static bool
-client_read_request(struct action_ipc_client *client)
+client_write(struct client *client)
 {
-	for (;;) {
-		if (client->request_length >= sizeof(client->request) - 1) {
+	while (client->output_sent < client->output.len) {
+		ssize_t len = send(client->fd,
+			client->output.data + client->output_sent,
+			client->output.len - client->output_sent, MSG_NOSIGNAL);
+		if (len > 0) {
+			client->output_sent += len;
+		} else if (len < 0 && errno == EAGAIN) {
+			return true;
+		} else if (len == 0 || errno != EINTR) {
 			client_destroy(client);
 			return false;
 		}
-		ssize_t length = recv(client->fd,
-			client->request + client->request_length,
-			sizeof(client->request) - client->request_length - 1, 0);
-		if (length > 0) {
-			size_t old_length = client->request_length;
-			client->request_length += (size_t)length;
-			char *newline = memchr(client->request + old_length, '\n',
-				(size_t)length);
-			if (newline) {
-				*newline = '\0';
-				if (newline > client->request && newline[-1] == '\r') {
-					newline[-1] = '\0';
-				}
-				return handle_request(client);
-			}
-			continue;
-		}
-		if (length == 0) {
-			client->request[client->request_length] = '\0';
-			if (client->request_length == 0) {
-				client_destroy(client);
-				return false;
-			}
-			return handle_request(client);
-		}
-		if (errno == EINTR) {
-			continue;
-		}
-		if (errno == EAGAIN) {
-			return true;
-		}
+	}
+	if (!client->subscribed) {
 		client_destroy(client);
 		return false;
+	}
+	if (client->outdated) {
+		client_send(client, sent_state.data);
+	} else {
+		buf_clear(&client->output);
+		wl_event_source_fd_update(client->io_source, WL_EVENT_READABLE);
+	}
+	return true;
+}
+
+static void
+publish_state(void)
+{
+	struct buf state = BUF_INIT;
+	add_state(&state);
+	if (!strcmp(state.data, sent_state.data)) {
+		buf_reset(&state);
+		return;
+	}
+	buf_move(&sent_state, &state);
+
+	struct client *client;
+	wl_list_for_each(client, &clients, link) {
+		if (!client->subscribed) {
+			continue;
+		}
+		if (client->output.len) {
+			client->outdated = true;
+		} else {
+			client_send(client, sent_state.data);
+		}
+	}
+}
+
+static int
+handle_state_timer(void *data)
+{
+	state_timer_delay = 0;
+	publish_state();
+	return 0;
+}
+
+static void
+schedule_state(int delay)
+{
+	if (!nr_subscribers || (state_timer_delay && state_timer_delay <= delay)) {
+		return;
+	}
+	state_timer_delay = delay;
+	wl_event_source_timer_update(state_timer, delay);
+}
+
+void
+action_ipc_state_changed(void)
+{
+	schedule_state(STATE_DELAY_MS);
+}
+
+void
+action_ipc_title_changed(void)
+{
+	schedule_state(TITLE_DELAY_MS);
+}
+
+static void
+client_subscribe(struct client *client)
+{
+	publish_state();
+	client->subscribed = true;
+	nr_subscribers++;
+	wl_event_source_remove(client->timeout_source);
+	client->timeout_source = NULL;
+	client_send(client, sent_state.data);
+}
+
+static void
+client_handle_request(struct client *client)
+{
+	char *name = string_strip(client->request);
+	char *args = name + strcspn(name, " \t");
+	if (*args) {
+		*args++ = '\0';
+		args += strspn(args, " \t");
+	}
+	if (!strcmp(name, "?subscribe")) {
+		client_subscribe(client);
+		return;
+	}
+
+	struct buf reply = BUF_INIT;
+	const char *error = run_command(name, args, &reply);
+	if (error) {
+		wlr_log(WLR_ERROR, "action-ipc: %s: %s", name, error);
+		buf_clear(&reply);
+		buf_add_fmt(&reply, "error: %s\n", error);
+	} else if (!reply.len) {
+		buf_add(&reply, "ok\n");
+	}
+	client_send(client, reply.data);
+	buf_reset(&reply);
+}
+
+static bool
+client_read(struct client *client)
+{
+	for (;;) {
+		size_t space = sizeof(client->request) - 1 - client->request_len;
+		char *end = client->request + client->request_len;
+		ssize_t len = recv(client->fd, end, space, 0);
+		if (len < 0 && errno == EINTR) {
+			continue;
+		}
+		if (len < 0 && errno == EAGAIN) {
+			return true;
+		}
+		if (len > 0 && client->subscribed) {
+			continue; /* nothing more to ask for */
+		}
+		/* The end of the stream also ends a request without a newline */
+		if (len < 0 || (len == 0 && (client->subscribed
+				|| !space || !client->request_len))) {
+			client_destroy(client);
+			return false;
+		}
+		client->request_len += len;
+		client->request[client->request_len] = '\0';
+		char *newline = strchr(end, '\n');
+		if (newline || len == 0) {
+			if (newline) {
+				*newline = '\0';
+			}
+			client_handle_request(client);
+			return true;
+		}
 	}
 }
 
 static int
 handle_client_io(int fd, uint32_t mask, void *data)
 {
-	struct action_ipc_client *client = data;
-	if (fd != client->fd || (mask & WL_EVENT_ERROR)) {
+	struct client *client = data;
+	if (mask & WL_EVENT_ERROR) {
 		client_destroy(client);
 		return 0;
 	}
-	if ((mask & WL_EVENT_READABLE) && !client_read_request(client)) {
+	if ((mask & WL_EVENT_READABLE) && !client_read(client)) {
 		return 0;
 	}
-	if (mask & WL_EVENT_WRITABLE) {
-		while (client->response_offset < client->response_length) {
-			ssize_t length = send(client->fd,
-				client->response + client->response_offset,
-				client->response_length - client->response_offset,
-				MSG_NOSIGNAL);
-			if (length > 0) {
-				client->response_offset += (size_t)length;
-				continue;
-			}
-			if (length < 0 && errno == EINTR) {
-				continue;
-			}
-			if (length < 0 && errno == EAGAIN) {
-				return 0;
-			}
-			client_destroy(client);
-			return 0;
-		}
-		client_destroy(client);
+	if ((mask & WL_EVENT_WRITABLE) && !client_write(client)) {
 		return 0;
 	}
-	if ((mask & WL_EVENT_HANGUP) && !client->response) {
+	if ((mask & WL_EVENT_HANGUP)
+			&& (client->subscribed || !client->output.len)) {
 		client_destroy(client);
 	}
 	return 0;
@@ -850,21 +656,16 @@ handle_client_io(int fd, uint32_t mask, void *data)
 static int
 handle_client_timeout(void *data)
 {
-	struct action_ipc_client *client = data;
-	client->timeout_source = NULL;
-	client_destroy(client);
+	client_destroy(data);
 	return 0;
 }
 
 static int
-handle_accept(int fd, uint32_t mask, void *data)
+handle_connection(int fd, uint32_t mask, void *data)
 {
-	(void)mask;
-	(void)data;
-
 	for (;;) {
-		int cfd = accept(fd, NULL, NULL);
-		if (cfd < 0) {
+		int client_fd = accept4(fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+		if (client_fd < 0) {
 			if (errno == EINTR) {
 				continue;
 			}
@@ -873,88 +674,73 @@ handle_accept(int fd, uint32_t mask, void *data)
 			}
 			return 0;
 		}
-		if (set_nonblocking_cloexec(cfd) < 0) {
-			close(cfd);
-			continue;
-		}
-		if (client_count >= ACTION_IPC_MAX_CLIENTS) {
-			close(cfd);
+		if (wl_list_length(&clients) >= MAX_CLIENTS) {
+			close(client_fd);
 			continue;
 		}
 
-		struct action_ipc_client *client = calloc(1, sizeof(*client));
-		if (!client) {
-			close(cfd);
-			continue;
-		}
-		wl_list_init(&client->link);
-		client->fd = cfd;
+		struct client *client = znew(*client);
+		client->fd = client_fd;
+		client->output = BUF_INIT;
 		client->io_source = wl_event_loop_add_fd(server.wl_event_loop,
-			cfd, WL_EVENT_READABLE, handle_client_io, client);
-		client->timeout_source = wl_event_loop_add_timer(server.wl_event_loop,
-			handle_client_timeout, client);
-		if (!client->io_source || !client->timeout_source) {
-			client_destroy(client);
-			continue;
-		}
+			client_fd, WL_EVENT_READABLE, handle_client_io, client);
+		client->timeout_source = wl_event_loop_add_timer(
+			server.wl_event_loop, handle_client_timeout, client);
 		wl_event_source_timer_update(client->timeout_source,
-			ACTION_IPC_CLIENT_TIMEOUT_MS);
+			REQUEST_TIMEOUT_MS);
 		wl_list_insert(&clients, &client->link);
-		client_count++;
 	}
 }
 
 void
 action_ipc_init(void)
 {
-	wl_list_init(&clients);
-	client_count = 0;
 	const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
-	if (!runtime_dir || !*runtime_dir) {
-		runtime_dir = "/tmp";
-	}
-
-	int path_length = snprintf(sock_path, sizeof(sock_path),
-		"%s/labwc-action.sock", runtime_dir);
-	if (path_length < 0 || (size_t)path_length >= sizeof(sock_path)) {
+	struct sockaddr_un addr = { .sun_family = AF_UNIX };
+	int len = snprintf(addr.sun_path, sizeof(addr.sun_path),
+		"%s/labwc-action.sock",
+		runtime_dir && *runtime_dir ? runtime_dir : "/tmp");
+	if (len < 0 || (size_t)len >= sizeof(addr.sun_path)) {
 		wlr_log(WLR_ERROR, "action-ipc: runtime socket path is too long");
 		return;
 	}
 
-	unlink(sock_path);
-	sock_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-	if (sock_fd < 0) {
-		wlr_log_errno(WLR_ERROR, "action-ipc: socket() failed");
+	unlink(addr.sun_path);
+	listen_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	if (listen_fd < 0
+			|| bind(listen_fd, (struct sockaddr *)&addr, sizeof(addr)) < 0
+			|| listen(listen_fd, 16) < 0) {
+		wlr_log_errno(WLR_ERROR, "action-ipc: cannot listen on %s",
+			addr.sun_path);
+		if (listen_fd >= 0) {
+			close(listen_fd);
+			listen_fd = -1;
+		}
 		return;
 	}
+	strcpy(socket_path, addr.sun_path);
 
-	struct sockaddr_un addr = {0};
-	addr.sun_family = AF_UNIX;
-	strcpy(addr.sun_path, sock_path);
+	listen_source = wl_event_loop_add_fd(server.wl_event_loop, listen_fd,
+		WL_EVENT_READABLE, handle_connection, NULL);
+	state_timer = wl_event_loop_add_timer(server.wl_event_loop,
+		handle_state_timer, NULL);
+	wlr_log(WLR_INFO, "action-ipc: listening on %s", socket_path);
+}
 
-	if (bind(sock_fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-		wlr_log_errno(WLR_ERROR, "action-ipc: bind(%s) failed",
-			sock_path);
-		close(sock_fd);
-		sock_fd = -1;
+void
+action_ipc_finish(void)
+{
+	if (listen_fd < 0) {
 		return;
 	}
-	if (listen(sock_fd, 16) < 0) {
-		wlr_log_errno(WLR_ERROR, "action-ipc: listen() failed");
-		close(sock_fd);
-		sock_fd = -1;
-		return;
+	struct client *client, *tmp;
+	wl_list_for_each_safe(client, tmp, &clients, link) {
+		client_destroy(client);
 	}
-
-	sock_source = wl_event_loop_add_fd(server.wl_event_loop, sock_fd,
-		WL_EVENT_READABLE, handle_accept, NULL);
-	if (!sock_source) {
-		wlr_log(WLR_ERROR, "action-ipc: failed to add event source");
-		close(sock_fd);
-		unlink(sock_path);
-		sock_fd = -1;
-		return;
-	}
-
-	wlr_log(WLR_INFO, "action-ipc: listening on %s", sock_path);
+	wl_event_source_remove(state_timer);
+	wl_event_source_remove(listen_source);
+	close(listen_fd);
+	listen_fd = -1;
+	unlink(socket_path);
+	buf_reset(&sent_state);
 }

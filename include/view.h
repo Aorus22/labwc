@@ -659,9 +659,6 @@ bool view_has_strut_partial(struct view *view);
 void view_set_title(struct view *view, const char *title);
 void view_set_app_id(struct view *view, const char *app_id);
 void view_reload_ssd(struct view *view);
-bool view_is_waydroid_app(const struct view *view);
-bool view_is_waydroid(const struct view *view);
-void view_notify_waydroid_mode(const struct view *view);
 
 void view_set_shade(struct view *view, bool shaded);
 
