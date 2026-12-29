@@ -4,6 +4,7 @@
 #include "config.h"
 
 #if HAVE_XWAYLAND
+#include <sys/types.h>
 #include "view.h"
 
 struct wlr_compositor;
@@ -81,6 +82,19 @@ void xwayland_adjust_usable_area(struct view *view,
 void xwayland_update_workarea(void);
 
 void xwayland_flush(void);
+
+bool xwayland_is_server_pid(pid_t pid);
+
+#else
+#include <stdbool.h>
+#include <sys/types.h>
+
+static inline bool
+xwayland_is_server_pid(pid_t pid)
+{
+	(void)pid;
+	return false;
+}
 
 #endif /* HAVE_XWAYLAND */
 #endif /* LABWC_XWAYLAND_H */

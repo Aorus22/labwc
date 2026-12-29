@@ -2,7 +2,11 @@
 #define _POSIX_C_SOURCE 200809L
 #include "xwayland.h"
 #include <assert.h>
+#include <libgen.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <strings.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_scene.h>
@@ -1350,4 +1354,52 @@ xwayland_flush(void)
 	}
 
 	xcb_flush(wlr_xwayland_get_xwm_connection(server.xwayland));
+}
+
+/*
+ * X11 clients running under an external proxy server (e.g. xwayland-satellite)
+ * or Xwayland share that server's Wayland client credentials, so view_pid()
+ * returns the server PID. Sending SIGKILL to it takes down every X11 window.
+ */
+bool
+xwayland_is_server_pid(pid_t pid)
+{
+	char path[64], buf[256];
+	FILE *f;
+
+	if (pid <= 0) {
+		return false;
+	}
+
+	snprintf(path, sizeof(path), "/proc/%d/comm", (int)pid);
+	f = fopen(path, "r");
+	if (f) {
+		if (fgets(buf, sizeof(buf), f)) {
+			buf[strcspn(buf, "\r\n")] = '\0';
+			if (!strcasecmp(buf, "xwayland")
+					|| !strcasecmp(buf, "xwayland-satell")
+					|| !strcasecmp(buf, "xwayland-satellite")) {
+				fclose(f);
+				return true;
+			}
+		}
+		fclose(f);
+	}
+
+	snprintf(path, sizeof(path), "/proc/%d/cmdline", (int)pid);
+	f = fopen(path, "r");
+	if (f) {
+		size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+		fclose(f);
+		if (n > 0) {
+			buf[n] = '\0';
+			const char *base = basename(buf);
+			if (!strcasecmp(base, "xwayland")
+					|| !strcasecmp(base, "xwayland-satellite")) {
+				return true;
+			}
+		}
+	}
+
+	return false;
 }

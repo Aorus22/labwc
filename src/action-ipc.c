@@ -33,6 +33,7 @@
 #include "shortcuts-inhibit.h"
 #include "view.h"
 #include "workspaces.h"
+#include "xwayland.h"
 
 #define MAX_REQUEST 8192
 #define MAX_CLIENTS 32
@@ -195,7 +196,8 @@ static void
 kill_view(struct view *view)
 {
 	pid_t pid = view_pid(view);
-	if (pid <= 0 || pid == getpid() || kill(pid, SIGKILL) != 0) {
+	if (pid <= 0 || pid == getpid() || xwayland_is_server_pid(pid)
+			|| kill(pid, SIGKILL) != 0) {
 		view_close(view);
 	}
 }
