@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog]
 
 | Date       | All Changes   | wlroots version | lines-of-code |
 |------------|---------------|-----------------|---------------|
+| 2026-10-30 | [0.20.3]      | 0.20.2          | 28822         |
 | 2026-08-21 | [0.20.2]      | 0.20.2          | 28553         |
 | 2026-06-15 | [0.20.1]      | 0.20.1          | 28337         |
 | 2026-05-25 | [0.20.0]      | 0.20.1          | 28313         |
@@ -48,6 +49,7 @@ The format is based on [Keep a Changelog]
 | 2021-03-05 | [0.1.0]       | 0.12.0          | 4627          |
 
 [unreleased]: NEWS.md#unreleased
+[0.20.3]: NEWS.md#0203---2026-10-30
 [0.20.2]: NEWS.md#0202---2026-08-21
 [0.20.1]: NEWS.md#0201---2026-06-15
 [0.20.0]: NEWS.md#0200---2026-05-25
@@ -86,10 +88,6 @@ The format is based on [Keep a Changelog]
 [0.2.0]: NEWS.md#020---2021-04-15
 [0.1.0]: NEWS.md#010---2021-03-05
 
-## unreleased
-
-[unreleased-commits]
-
 ## Notes on wlroots-0.20
 
 There are some regression warnings worth noting for the switch to wlroots 0.20:
@@ -106,6 +104,99 @@ There are some regression warnings worth noting for the switch to wlroots 0.20:
 [wlroots-5407]: https://gitlab.freedesktop.org/wlroots/wlroots/-/merge_requests/5407
 [wlroots-4103]: https://gitlab.freedesktop.org/wlroots/wlroots/-/work_items/4103
 [wlroots-5045]: https://gitlab.freedesktop.org/wlroots/wlroots/-/merge_requests/5045
+
+## unreleased
+
+[unreleased-commits]
+
+### Added
+
+- Optionally hide cursor after a period of inactivity with associated
+  config options `<mouse><hideCursor>` and `<mouse><hideCursorDelay>`
+  [#3688] @seamannnn
+- Add config option `<regions dropIndicator="">` and several theme options for
+  for the new `region-drop-indicator`. @elviosak [#3790]
+- Add fullscreen actions `SetFullscreen` and `UnsetFullscreen`. Also add
+  `fullscreen` parameter to the `If` action `query`. @drougas [#3792]
+- Add `--socket` option to allow users to specify name of wayland socket
+  @LightSith [#3788]
+
+### Fixed
+
+- Fix intermittent issue with layer-shell top layer surface visibility relating
+  to unmapped fullscreen window whilst output is powered off [#3833] @johanmalm
+- Fix theoretical UAF in session-lock `wl_event_loop_add_idle()` callback
+  [#3830] @johanmalm @elviosak
+- Fix rare segfaults on disabling outputs [#3825] @johanmalm @Zniece
+- Fix intermitten abort() with on-screen keyboard whose layer surface is
+  torn down and rebuilt every time its layout changes or it is resized. [#3826]
+  @johanmalm @willthehuman
+- Restrict ToggleKeybinds action inhibition to focused windows so that keyboard
+  focus can be given to a client by clicking on it [#3814] [#3816] @gabezal
+- Fix crash that happens in nested labwc when disabling/enabling output with
+  wlr-randr [#3811] @elviosak
+- Fix window-switcher edge-case by not skipping the first window when all
+  windows are minimized [#3803] @elviosak
+- Put windows snapped to regions on the correct output on un-suspend. @elviosak
+  [#3778] [#3807]
+- Set `XDG_TOPLEVEL_STATE_SUSPENDED` when changing workspaces to avoid
+  unnecessarily re-painting windows and to make QWindow::isExposed() work.
+  @johanmalm @ravi-arnan [#3747] [#3787]
+- Fix Chromium window size issue caused by the client answering each configure
+  with a size that is 1-2px larger than requested. The glitch manifested itself
+  with maximized, fullscreen and tiled windows. @ogulcancelik [#2327] [#3785]
+- Stop source window from moving to other workspace during drag-and-drop to make
+  behaviour consistent with other compositors like sway, hyprland and kwin.
+  @johanmalm [#3784] [#3786]
+- Fix visual artefacts in top corner of titlebar when using a semi-transparent
+  titlebar and rounded corners. @elviosak [#3782] [#3783]
+- Fix stuck modifier when using input method fcitx5 by not aggregating modifier
+  events from IME virtual keyboards. @whistooy [#3437] [#3776]
+
+## 0.20.3 - 2026-10-30
+
+[0.20.3-commits]
+
+### Added
+
+- Add `overrideInhibition` option to `<mousebind>` @elviosak` [#3738]
+- Add libinput options `<clickfingerButtonMap>` and `<rotationAngle>`
+  @RyoheiHashimoto [#3719] [#3720]
+- Add opt-in native libinput `custom` acceleration through `<accelProfile>`,
+  with separate `<motionCurve>`, `<scrollCurve>` and `<fallbackCurve>`
+  profiles. This allows precise low-speed scrolling while keeping faster
+  scrolling responsive. @kgagne [#3715]
+- Add config option `<snapping><overlay><placement>` to optionally place the
+  snap-overlay above the dragged window @Blackseafisher1 [#3683]
+
+### Fixed
+
+- Fix coordinate overflow due to unsigned offsets with touch devices @johanmalm
+  [#3764] [#3765]
+- Close menu on Super_L press @johanmalm [#3762]
+- Fix issue where the lock-screen does not get input focus if a popup with grab
+  is active when the screen is locked. @elviosak [#3758]
+- Fix Lan Mouse (https://github.com/feschber/lan-mouse) input capture issue by
+  applying pointer constraints to layer-shell surfaces @elviosak [#3745] [#3759]
+- Fix some rare XWayland window focus and geometry issues by delaying the
+  connection of the commit signal to avoid using old dimensions @elviosak
+  [#3711] [#3746]
+- Fix internal menus (for example `client-list-combined-menu`) breaking if a
+  label is defined @ch3rn1ka [#3754]
+- Fix xdg-shell regression whereby unmaximizing an initially maximized window
+  keeps the maximized geometry @johanmalm [#3750] [#3755]
+- Wait for pipemenus to open before entering via accelerator @ch3rn1ka [#3700]
+- Fix `<privilegedInterfaces><allow>` logic to achieve intended behaviour which
+  is to disable all on first encounter with `<privilegedInterfaces>` and then
+  add interface specified by `<allow>`. @xi [#3705]
+
+### Changed
+
+- Allow xkbcommon to use getenv() which is required when labwc is running with
+  elevated privileges, for example with a non-empty permitted capability set
+  on the executable or when running on Android. @Consolatis [#3662] [#3690]
+- Limit tilde expansion to make it more POSIX shell compliant @domo141 [#3716]
+- Allow `Close` and `Kill` actions while window switching @typebrook [#3710]
 
 ## 0.20.2 - 2026-08-21
 
@@ -2840,10 +2931,11 @@ Compile with wlroots 0.12.0 and wayland-server >=1.16
   ShowMenu
 
 [Keep a Changelog]: https://keepachangelog.com/en/1.0.0/
-[unreleased-commits]: https://github.com/labwc/labwc/compare/0.20.2...HEAD
-[0.20.2-commits]: https://github.com/labwc/labwc/compare/0.20.1..0.20.2
-[0.20.1-commits]: https://github.com/labwc/labwc/compare/0.20.0..0.20.1
-[0.20.0-commits]: https://github.com/labwc/labwc/compare/0.9.5..0.20.0
+[unreleased-commits]: https://github.com/labwc/labwc/compare/0.20.3...HEAD
+[0.20.3-commits]: https://github.com/labwc/labwc/compare/0.20.2...0.20.3
+[0.20.2-commits]: https://github.com/labwc/labwc/compare/0.20.1...0.20.2
+[0.20.1-commits]: https://github.com/labwc/labwc/compare/0.20.0...0.20.1
+[0.20.0-commits]: https://github.com/labwc/labwc/compare/0.9.5...0.20.0
 [0.9.8-commits]: https://github.com/labwc/labwc/compare/0.9.7...0.9.8
 [0.9.7-commits]: https://github.com/labwc/labwc/compare/0.9.6...0.9.7
 [0.9.6-commits]: https://github.com/labwc/labwc/compare/0.9.5...0.9.6
@@ -3147,6 +3239,7 @@ Compile with wlroots 0.12.0 and wayland-server >=1.16
 [#2321]: https://github.com/labwc/labwc/pull/2321
 [#2325]: https://github.com/labwc/labwc/pull/2325
 [#2326]: https://github.com/labwc/labwc/pull/2326
+[#2327]: https://github.com/labwc/labwc/pull/2327
 [#2329]: https://github.com/labwc/labwc/pull/2329
 [#2331]: https://github.com/labwc/labwc/pull/2331
 [#2335]: https://github.com/labwc/labwc/pull/2335
@@ -3392,6 +3485,7 @@ Compile with wlroots 0.12.0 and wayland-server >=1.16
 [#3429]: https://github.com/labwc/labwc/pull/3429
 [#3430]: https://github.com/labwc/labwc/pull/3430
 [#3433]: https://github.com/labwc/labwc/pull/3433
+[#3437]: https://github.com/labwc/labwc/pull/3437
 [#3439]: https://github.com/labwc/labwc/pull/3439
 [#3440]: https://github.com/labwc/labwc/pull/3440
 [#3441]: https://github.com/labwc/labwc/pull/3441
@@ -3432,7 +3526,51 @@ Compile with wlroots 0.12.0 and wayland-server >=1.16
 [#3641]: https://github.com/labwc/labwc/pull/3641
 [#3654]: https://github.com/labwc/labwc/pull/3654
 [#3656]: https://github.com/labwc/labwc/pull/3656
+[#3662]: https://github.com/labwc/labwc/pull/3662
 [#3667]: https://github.com/labwc/labwc/pull/3667
+[#3683]: https://github.com/labwc/labwc/pull/3683
 [#3685]: https://github.com/labwc/labwc/pull/3685
+[#3688]: https://github.com/labwc/labwc/pull/3688
+[#3690]: https://github.com/labwc/labwc/pull/3690
 [#3697]: https://github.com/labwc/labwc/pull/3697
+[#3700]: https://github.com/labwc/labwc/pull/3700
 [#3701]: https://github.com/labwc/labwc/pull/3701
+[#3705]: https://github.com/labwc/labwc/pull/3705
+[#3710]: https://github.com/labwc/labwc/pull/3710
+[#3711]: https://github.com/labwc/labwc/pull/3711
+[#3715]: https://github.com/labwc/labwc/pull/3715
+[#3716]: https://github.com/labwc/labwc/pull/3716
+[#3719]: https://github.com/labwc/labwc/pull/3719
+[#3720]: https://github.com/labwc/labwc/pull/3720
+[#3738]: https://github.com/labwc/labwc/pull/3738
+[#3745]: https://github.com/labwc/labwc/pull/3745
+[#3746]: https://github.com/labwc/labwc/pull/3746
+[#3747]: https://github.com/labwc/labwc/pull/3747
+[#3750]: https://github.com/labwc/labwc/pull/3750
+[#3754]: https://github.com/labwc/labwc/pull/3754
+[#3755]: https://github.com/labwc/labwc/pull/3755
+[#3758]: https://github.com/labwc/labwc/pull/3758
+[#3759]: https://github.com/labwc/labwc/pull/3759
+[#3762]: https://github.com/labwc/labwc/pull/3762
+[#3764]: https://github.com/labwc/labwc/pull/3764
+[#3765]: https://github.com/labwc/labwc/pull/3765
+[#3776]: https://github.com/labwc/labwc/pull/3776
+[#3778]: https://github.com/labwc/labwc/pull/3778
+[#3782]: https://github.com/labwc/labwc/pull/3782
+[#3783]: https://github.com/labwc/labwc/pull/3783
+[#3784]: https://github.com/labwc/labwc/pull/3784
+[#3785]: https://github.com/labwc/labwc/pull/3785
+[#3786]: https://github.com/labwc/labwc/pull/3786
+[#3787]: https://github.com/labwc/labwc/pull/3787
+[#3788]: https://github.com/labwc/labwc/pull/3788
+[#3790]: https://github.com/labwc/labwc/pull/3790
+[#3792]: https://github.com/labwc/labwc/pull/3792
+[#3803]: https://github.com/labwc/labwc/pull/3803
+[#3807]: https://github.com/labwc/labwc/pull/3807
+[#3811]: https://github.com/labwc/labwc/pull/3811
+[#3814]: https://github.com/labwc/labwc/pull/3814
+[#3816]: https://github.com/labwc/labwc/pull/3816
+[#3825]: https://github.com/labwc/labwc/pull/3825
+[#3826]: https://github.com/labwc/labwc/pull/3826
+[#3830]: https://github.com/labwc/labwc/pull/3830
+[#3833]: https://github.com/labwc/labwc/pull/3833

@@ -240,6 +240,7 @@ struct rcxml {
 	struct font font_menuheader;
 	struct font font_menuitem;
 	struct font font_osd;
+	struct font font_regiondrop;
 
 	/* Pointer to current theme */
 	struct theme *theme;
@@ -257,6 +258,8 @@ struct rcxml {
 	/* mouse */
 	long doubleclick_time;     /* in ms */
 	struct wl_list mousebinds; /* struct mousebind.link */
+	bool hide_cursor;
+	int hide_cursor_delay;
 
 	/* touch tablet */
 	struct wl_list touch_configs;
@@ -319,6 +322,7 @@ struct rcxml {
 
 	/* Regions */
 	struct wl_list regions;  /* struct region.link */
+	bool regions_drop_indicator;
 
 	/* Window Switcher */
 	struct {

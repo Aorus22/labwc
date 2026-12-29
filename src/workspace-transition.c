@@ -133,9 +133,8 @@ set_workspace_position(struct workspace *workspace, double x)
 static void
 set_workspace_enabled(struct workspace *workspace, bool enabled)
 {
-	if (workspace && workspace->tree
-			&& workspace->tree->node.enabled != enabled) {
-		wlr_scene_node_set_enabled(&workspace->tree->node, enabled);
+	if (workspace && workspace->tree) {
+		workspace_set_visible(workspace, enabled);
 	}
 }
 

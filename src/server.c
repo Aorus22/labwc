@@ -489,6 +489,19 @@ handle_toplevel_capture_source_destroy(struct wl_listener *listener, void *data)
 	view->capture.source = NULL;
 	wl_list_remove(&listener->link);
 	wl_list_init(&listener->link);
+	wl_list_remove(&view->capture.on_output_commit.link);
+	wl_list_init(&view->capture.on_output_commit.link);
+}
+
+/* The output of a capture source is enabled while a client captures it */
+static void
+handle_toplevel_capture_output_commit(struct wl_listener *listener, void *data)
+{
+	struct view *view = wl_container_of(listener, view, capture.on_output_commit);
+	struct wlr_output_event_commit *event = data;
+	if (event->state->committed & WLR_OUTPUT_STATE_ENABLED) {
+		view_update_suspended(view);
+	}
 }
 
 static void
@@ -509,6 +522,15 @@ handle_toplevel_capture_request(struct wl_listener *listener, void *data)
 			handle_toplevel_capture_source_destroy;
 		wl_signal_add(&view->capture.source->events.destroy,
 			&view->capture.on_capture_source_destroy);
+
+		struct wlr_scene_output *scene_output;
+		wl_list_for_each(scene_output, &view->capture.scene->outputs, link) {
+			view->capture.on_output_commit.notify =
+				handle_toplevel_capture_output_commit;
+			wl_signal_add(&scene_output->output->events.commit,
+				&view->capture.on_output_commit);
+			break;
+		}
 	}
 	wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(
 		request, view->capture.source);
@@ -666,6 +688,7 @@ server_init(void)
 	 * | ---------------------------------- | -------------------------------------
 	 * | output->session_lock_tree          | session lock surfaces (e.g. swaylock)
 	 * | output->cycle_osd_tree             | window switcher's on-screen display
+	 * | output->region_drop_indicator_tree | drop indicator for regions
 	 * | server.cycle_preview_tree         | window switcher's previewed window
 	 * | server.menu_tree                  | labwc's server-side menus
 	 * | output->layer_popup_tree           | xdg popups on layer surfaces
@@ -897,10 +920,20 @@ void
 server_start(void)
 {
 	/* Add a Unix socket to the Wayland display. */
-	const char *socket = wl_display_add_socket_auto(server.wl_display);
-	if (!socket) {
-		wlr_log_errno(WLR_ERROR, "unable to open wayland socket");
-		exit(EXIT_FAILURE);
+	const char *socket = NULL;
+	if (server.socket_name) {
+		if (wl_display_add_socket(server.wl_display, server.socket_name) < 0) {
+			wlr_log_errno(WLR_ERROR, "unable to open wayland socket '%s'",
+				server.socket_name);
+			exit(EXIT_FAILURE);
+		}
+		socket = server.socket_name;
+	} else {
+		socket = wl_display_add_socket_auto(server.wl_display);
+		if (!socket) {
+			wlr_log_errno(WLR_ERROR, "unable to open wayland socket");
+			exit(EXIT_FAILURE);
+		}
 	}
 
 	/*

@@ -116,6 +116,7 @@ struct view_impl {
 	void (*configure)(struct view *view, struct wlr_box geo);
 	void (*close)(struct view *view);
 	void (*set_activated)(struct view *view, bool activated);
+	void (*set_suspended)(struct view *view, bool suspended);
 	void (*set_fullscreen)(struct view *view, bool fullscreen);
 	void (*notify_tiled)(struct view *view);
 	void (*maximize)(struct view *view, enum view_axis maximized);
@@ -184,6 +185,7 @@ struct view {
 		struct wlr_scene *scene;
 		struct wlr_ext_image_capture_source_v1 *source;
 		struct wl_listener on_capture_source_destroy;
+		struct wl_listener on_output_commit;
 	} capture;
 
 	bool mapped;
@@ -322,6 +324,7 @@ struct view_query {
 	enum lab_tristate iconified;
 	enum lab_tristate focused;
 	enum lab_tristate omnipresent;
+	enum lab_tristate fullscreen;
 	enum lab_edge tiled;
 	char *tiled_region;
 	char *desktop;
@@ -512,6 +515,8 @@ void view_toggle_keybinds(struct view *view);
 bool view_inhibits_actions(struct view *view, struct wl_list *actions);
 
 void view_set_activated(struct view *view, bool activated);
+void view_update_suspended(struct view *view);
+
 void view_set_output(struct view *view, struct output *output);
 void view_close(struct view *view);
 

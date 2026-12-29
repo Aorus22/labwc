@@ -452,6 +452,27 @@ workspaces_init(void)
 }
 
 /*
+ * Also tells the clients: QWaylandXdgSurface::isExposed() depends on the
+ * xdg-shell suspended status.
+ * See: https://github.com/labwc/labwc/discussions/3747
+ */
+void
+workspace_set_visible(struct workspace *workspace, bool visible)
+{
+	if (workspace->tree->node.enabled == visible) {
+		return;
+	}
+	wlr_scene_node_set_enabled(&workspace->tree->node, visible);
+
+	struct view *view;
+	wl_list_for_each(view, &server.views, link) {
+		if (view->workspace == workspace) {
+			view_update_suspended(view);
+		}
+	}
+}
+
+/*
  * update_focus should normally be set to true. It is set to false only
  * when this function is called from desktop_focus_view(), in order to
  * avoid unnecessary extra focus changes and possible recursion.
@@ -499,11 +520,7 @@ workspaces_switch_to_internal(struct workspace *target, bool update_focus,
 	}
 
 	/* Keep the outgoing scene visible while an explicit switch animates. */
-	if (update_focus) {
-		wlr_scene_node_set_enabled(&source->tree->node, true);
-	} else {
-		wlr_scene_node_set_enabled(&source->tree->node, false);
-	}
+	workspace_set_visible(source, update_focus);
 
 	wlr_ext_workspace_handle_v1_set_active(
 		source->ext_workspace, false);
@@ -521,7 +538,7 @@ workspaces_switch_to_internal(struct workspace *target, bool update_focus,
 	}
 
 	/* Enable the new workspace */
-	wlr_scene_node_set_enabled(&target->tree->node, true);
+	workspace_set_visible(target, true);
 
 	/* Save the last visited workspace */
 	server.workspaces.last = source;

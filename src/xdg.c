@@ -1050,11 +1050,29 @@ static void
 xdg_toplevel_view_set_activated(struct view *view, bool activated)
 {
 	if (!xdg_toplevel_from_view(view)->base->initialized) {
-		wlr_log(WLR_DEBUG, "Prevented activating a non-intialized view");
+		wlr_log(WLR_DEBUG, "Prevented activating a non-initialized view");
 		return;
 	}
 	uint32_t serial = wlr_xdg_toplevel_set_activated(
 		xdg_toplevel_from_view(view), activated);
+	if (serial > 0) {
+		set_pending_configure_serial(view, serial);
+	}
+}
+
+static void
+xdg_toplevel_view_set_suspended(struct view *view, bool suspended)
+{
+	assert(view);
+	struct wlr_xdg_toplevel *toplevel = xdg_toplevel_from_view(view);
+	if (!toplevel->base->initialized) {
+		wlr_log(WLR_DEBUG, "Prevented suspending a non-initialized view");
+		return;
+	}
+	if (toplevel->scheduled.suspended == suspended) {
+		return;
+	}
+	uint32_t serial = wlr_xdg_toplevel_set_suspended(toplevel, suspended);
 	if (serial > 0) {
 		set_pending_configure_serial(view, serial);
 	}
@@ -1220,6 +1238,7 @@ static const struct view_impl xdg_toplevel_view_impl = {
 	.configure = xdg_toplevel_view_configure,
 	.close = xdg_toplevel_view_close,
 	.set_activated = xdg_toplevel_view_set_activated,
+	.set_suspended = xdg_toplevel_view_set_suspended,
 	.set_fullscreen = xdg_toplevel_view_set_fullscreen,
 	.notify_tiled = xdg_toplevel_view_notify_tiled,
 	.maximize = xdg_toplevel_view_maximize,
@@ -1236,6 +1255,7 @@ static const struct view_impl xdg_toplevel_view_impl = {
 struct token_data {
 	bool had_valid_surface;
 	bool had_valid_seat;
+	bool created_by_compositor;
 	struct wl_listener destroy;
 };
 
@@ -1248,16 +1268,22 @@ handle_xdg_activation_token_destroy(struct wl_listener *listener, void *data)
 }
 
 static void
-handle_xdg_activation_new_token(struct wl_listener *listener, void *data)
+token_data_create(struct wlr_xdg_activation_token_v1 *token, bool created_by_compositor)
 {
-	struct wlr_xdg_activation_token_v1 *token = data;
 	struct token_data *token_data = znew(*token_data);
 	token_data->had_valid_surface = !!token->surface;
 	token_data->had_valid_seat = !!token->seat;
+	token_data->created_by_compositor = created_by_compositor;
 	token->data = token_data;
 
 	token_data->destroy.notify = handle_xdg_activation_token_destroy;
 	wl_signal_add(&token->events.destroy, &token_data->destroy);
+}
+
+static void
+handle_xdg_activation_new_token(struct wl_listener *listener, void *data)
+{
+	token_data_create(data, /* created_by_compositor */ false);
 }
 
 static void
@@ -1279,7 +1305,7 @@ handle_xdg_activation_request(struct wl_listener *listener, void *data)
 		return;
 	}
 
-	if (!token_data->had_valid_seat) {
+	if (!token_data->created_by_compositor && !token_data->had_valid_seat) {
 		wlr_log(WLR_INFO, "Denying focus request, seat wasn't supplied");
 		return;
 	}
@@ -1290,7 +1316,7 @@ handle_xdg_activation_request(struct wl_listener *listener, void *data)
 	 * check when we implement the configuration for activation policy or
 	 * urgency hints.
 	 *
-	 * if (!token_data->had_valid_surface) {
+	 * if (!token_data->created_by_compositor && !token_data->had_valid_surface) {
 	 *	wlr_log(WLR_INFO, "Denying focus request, source surface not set");
 	 *	return;
 	 * }
@@ -1303,6 +1329,24 @@ handle_xdg_activation_request(struct wl_listener *listener, void *data)
 
 	wlr_log(WLR_DEBUG, "Activating surface");
 	desktop_focus_view(view, /*raise*/ true);
+}
+
+char *
+create_xdg_activation_token(void)
+{
+	assert(server.xdg_activation);
+
+	struct wlr_xdg_activation_token_v1 *token =
+		wlr_xdg_activation_token_v1_create(server.xdg_activation);
+	if (!token) {
+		return NULL;
+	}
+
+	token->seat = server.seat.wlr_seat;
+	token_data_create(token, /* created_by_compositor */ true);
+
+	const char *name = wlr_xdg_activation_token_v1_get_name(token);
+	return xstrdup(name);
 }
 
 /*

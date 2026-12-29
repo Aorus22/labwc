@@ -393,7 +393,18 @@ get_cursor_context(void)
 				}
 				return filter_transition_workspace_view(ret);
 			case LAB_NODE_LAYER_SURFACE:
-				ret.type = LAB_NODE_LAYER_SURFACE;
+				/*
+				 * The scene node and its wlr_surface are not
+				 * created and destroyed atomically with respect
+				 * to input.  The layer-surface can be NULL
+				 * while it is being committed, reconfigured,
+				 * resized or destroyed.
+				 */
+				if (ret.surface) {
+					ret.type = LAB_NODE_LAYER_SURFACE;
+				} else {
+					ret.type = LAB_NODE_NONE;
+				}
 				return ret;
 			case LAB_NODE_LAYER_POPUP:
 			case LAB_NODE_SESSION_LOCK_SURFACE:
@@ -447,6 +458,9 @@ get_cursor_context(void)
 				}
 
 				return filter_transition_workspace_view(ret);
+			case LAB_NODE_REGION_DROP_INDICATOR:
+				ret.type = desc->type;
+				return ret;
 			default:
 				/* Other node types are not attached a scene node */
 				wlr_log(WLR_ERROR, "unexpected node type: %d", desc->type);
@@ -464,4 +478,3 @@ get_cursor_context(void)
 	 */
 	return ret;
 }
-

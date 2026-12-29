@@ -28,6 +28,7 @@ struct workspace {
 
 void workspaces_init(void);
 void workspaces_switch_to(struct workspace *target, bool update_focus);
+void workspace_set_visible(struct workspace *workspace, bool visible);
 bool workspaces_swipe_begin(void);
 void workspaces_swipe_update(double dx, uint32_t time_msec);
 void workspaces_swipe_end(bool cancelled, uint32_t time_msec);

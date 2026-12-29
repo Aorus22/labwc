@@ -319,6 +319,9 @@ handle_output_destroy(struct wl_listener *listener, void *data)
 		wlr_scene_node_destroy(&output->layer_tree[i]->node);
 	}
 	wlr_scene_node_destroy(&output->layer_popup_tree->node);
+	if (output->region_drop_indicator_tree) {
+		wlr_scene_node_destroy(&output->region_drop_indicator_tree->node);
+	}
 	wlr_scene_node_destroy(&output->cycle_osd_tree->node);
 	wlr_scene_node_destroy(&output->session_lock_tree->node);
 	if (output->workspace_osd) {
@@ -726,6 +729,10 @@ handle_new_output(struct wl_listener *listener, void *data)
 	/* [mica] the background layer is the wallpaper blur source */
 	wlr_scene_tree_set_blur_source(output->layer_tree[0], true);
 	output->layer_popup_tree = lab_wlr_scene_tree_create(&server.scene->tree);
+	if (rc.regions_drop_indicator) {
+		output->region_drop_indicator_tree =
+			lab_wlr_scene_tree_create(&server.scene->tree);
+	}
 	output->cycle_osd_tree = lab_wlr_scene_tree_create(&server.scene->tree);
 	output->session_lock_tree = lab_wlr_scene_tree_create(&server.scene->tree);
 
@@ -749,7 +756,9 @@ handle_new_output(struct wl_listener *listener, void *data)
 	wlr_scene_node_place_below(&output->layer_tree[2]->node, menu_node);
 	wlr_scene_node_place_below(&output->layer_tree[3]->node, menu_node);
 	wlr_scene_node_place_below(&output->layer_popup_tree->node, menu_node);
-
+	if (rc.regions_drop_indicator) {
+		wlr_scene_node_raise_to_top(&output->region_drop_indicator_tree->node);
+	}
 	wlr_scene_node_raise_to_top(&output->cycle_osd_tree->node);
 	wlr_scene_node_raise_to_top(&output->session_lock_tree->node);
 
@@ -1062,6 +1071,10 @@ wlr_output_configuration_v1 *create_output_config(void)
 			head->state.x = output->scene_output->x;
 			head->state.y = output->scene_output->y;
 		}
+		/* Headless and nested outputs have a size but never a mode */
+		if (!head->state.mode && !head->state.custom_mode.width) {
+			head->state.enabled = false;
+		}
 	}
 	return config;
 }
@@ -1328,6 +1341,13 @@ handle_output_power_manager_set_mode(struct wl_listener *listener, void *data)
 		 * isn't invisible on the newly enabled output.
 		 */
 		cursor_update_image(&server.seat);
+
+		/*
+		 * Handle case where a fullscreen window has unmapped whilst the
+		 * output was disabled. In this scenario, layer-shell clients,
+		 * like panels, in the top layer need to be made visible again.
+		 */
+		desktop_update_top_layer_visibility();
 		break;
 	}
 }

@@ -609,6 +609,10 @@ extending outward from the snapped edge.
 	The default is "always".
 
 ## REGIONS
+*<regions dropIndicator="">*
+	*dropIndicator* [yes|no] Show "drop zones" when moving a window without
+	any pressed modifier, in the center of each defined <region>. The window
+	is snapped to the region when dropped in it. Default is no.
 
 *<regions><region name="snap-1" x="10%" y="10%" width="80%" height="80%">*
 	Define snap regions. The regions are calculated based on the usable area
@@ -707,6 +711,8 @@ extending outward from the snapped edge.
 	- MenuHeader - menu title
 	- MenuItem - menu item (currently only root menu)
 	- OnScreenDisplay - items in the on screen display
+	- RegionDrop - Label for region drop indicators when
+	  <regions dropIndicator=""> is enabled.
 	If no place attribute is provided, the setting will be applied to all
 	places.
 
@@ -937,6 +943,12 @@ input-devices by the Wayland protocol.
 
 *<mouse><doubleClickTime>*
 	Set double click time in milliseconds. Default is 500.
+
+*<mouse><hideCursor>*
+	Hide cursor while idle. Default is false.
+
+*<mouse><hideCursorDelay>*
+	Set hide cursor delay in milliseconds. Default is 5000.
 
 *<mouse><context name=""><mousebind button="" direction="" action=""
 overrideInhibition=""><action>*
