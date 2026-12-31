@@ -118,7 +118,8 @@ void
 xdg_server_decoration_init(void)
 {
 	struct wlr_xdg_decoration_manager_v1 *xdg_deco_mgr = NULL;
-	xdg_deco_mgr = wlr_xdg_decoration_manager_v1_create(server.wl_display, 1);
+	/* Wine/Proton only asks for server-side decorations with version 2 */
+	xdg_deco_mgr = wlr_xdg_decoration_manager_v1_create(server.wl_display, 2);
 	if (!xdg_deco_mgr) {
 		wlr_log(WLR_ERROR, "unable to create the XDG deco manager");
 		exit(EXIT_FAILURE);
