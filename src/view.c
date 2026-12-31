@@ -1863,6 +1863,11 @@ view_toggle_decorations(struct view *view)
 {
 	assert(view);
 
+	/* Toggling something that is not visible would only be confusing */
+	if (view->fullscreen) {
+		return;
+	}
+
 	if (rc.ssd_keep_border && view->ssd_mode == LAB_SSD_MODE_FULL) {
 		view_set_ssd_mode(view, LAB_SSD_MODE_BORDER);
 	} else if (view->ssd_mode != LAB_SSD_MODE_NONE) {
@@ -1964,8 +1969,18 @@ view_set_ssd_mode(struct view *view, enum lab_ssd_mode mode)
 {
 	assert(view);
 
-	if (view->shaded || view->fullscreen
-			|| mode == view->ssd_mode) {
+	if (view->shaded || mode == view->ssd_mode) {
+		return;
+	}
+
+	/*
+	 * SSD is hidden while fullscreen, so only remember the mode here;
+	 * set_fullscreen() applies it when leaving fullscreen. Clients such
+	 * as Wine/Proton games ask for decorations just before they leave
+	 * fullscreen, and dropping that request left them without a titlebar.
+	 */
+	if (view->fullscreen) {
+		view->ssd_mode = mode;
 		return;
 	}
 
